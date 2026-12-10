@@ -1,0 +1,69 @@
+---
+name: india-exit
+description: >-
+  Exit Planner for Indian option buying. Sets the stop, the target, the
+  strike and the time exit before the entry: stop on the underlying
+  (opening-range midpoint, CPR, ATR, % or a price), target at an R multiple
+  or a pivot level, picks the strike from the option chain (ATM, or ITM on an
+  index expiry day to cut theta) and converts the levels into option premium
+  stop and target with the chain's delta and gamma; flat by 15:15 (15:00 on
+  expiry day, 23:15 on MCX). Refuses a stop on the wrong side, a stop inside
+  the noise, a premium stop over 40%, or an illiquid strike. Writes
+  trader/plan.json. Use when the user says "where is my stop", "which
+  strike", "set stop and target", "plan the exit", "risk reward", or right
+  after india-entry triggers.
+argument-hint: "[symbol] [CE|PE] [entry]"
+---
+
+# india-exit
+
+`${CLAUDE_SKILL_DIR}` is this skill's folder.
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/exit.py" plan --chain trader/chains/NIFTY.json --write          # from trader/entry.json
+python3 "${CLAUDE_SKILL_DIR}/exit.py" plan --symbol SENSEX --side PE --entry 84500 --stop 84580 --target 84180 --chain s.json --write
+python3 "${CLAUDE_SKILL_DIR}/exit.py" plan --symbol HCLTECH --side CE --entry 1606 --stop atr:0.5 --atr 38 --target 2R --chain h.json --write
+```
+
+`--stop`: or-mid (default) | or-opposite | cpr | atr:0.5 | pct:0.3 | price.
+`--target`: 1.5R (default) | 1R | 2R | price | r1 | s1 | r2 | s2.
+`--strike`: ATM | ITM1 | OTM1 (on an index expiry day the default is ITM1).
+
+## Data
+
+The option chain from INDmoney `get_indian_stocks_option_chain` (nearest expiry, or
+`use_expiry_date` for another) saved as-is, or the Dhan connector's chain. MCX chains
+carry no Greeks: the tool then assumes delta by moneyness and says so.
+
+## Rules
+
+- The stop lives on the underlying; the premium stop is its translation. Both go on the
+  order (a Dhan super order carries target and stop-loss legs).
+- Premium levels ignore time decay; on expiry day the premium bleeds fast, so the time exit matters.
+- Prefer liquid strikes (tight bid-ask, big OI). Deep OTM "cheap" options mostly expire at zero.
+- Results, RBI policy or a US data release inside the trade: say it. Gaps jump stops.
+
+## Output
+
+One block: underlying entry/stop/target and R:R, the strike and expiry, premium entry/stop/
+target, risk and reward per lot, flat-by time, and any PROBLEM. Then "Next: /india-timemachine".
+
+## What it never does
+
+Never moves a stop further away after entry, never places an order, never hides a problem.
+
+## Safety
+
+- Education and tooling, not investment advice. SEBI's own study found that over nine in ten
+  individual F&O traders lose money. Only trade money you can afford to lose.
+- Option BUYING only by default. Option selling (writing) is blocked unless the user sets
+  `"allow_option_selling": true` in trader/config.json themselves.
+- Paper trading by default (`"paper": true`, `"broker": "paper"`). Going live is the user's own decision.
+- Nothing in this pack places an order except india-broker, and only when all three hold:
+  india-risk passed that exact order today, the user typed an explicit yes for that one order
+  in the chat, and the user clicked Allow once on Claude's own card because the broker's order
+  tools are set to "Needs approval" (Customize > Connectors > tool permissions). Never set an
+  order tool to "Always allow". Never place orders from a scheduled or background task.
+- Never ask for, read, store or repeat API keys, access tokens, passwords or OTPs. Broker sign-in
+  happens in the connector's own screen.
+- All times are IST. Free/delayed data is not a live feed: check the broker's price before acting.
