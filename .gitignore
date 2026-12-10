@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+trader/
+*.skill
+india-*/india_market.py
