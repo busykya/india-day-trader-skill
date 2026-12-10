@@ -1,0 +1,11 @@
+{
+  "name": "india-day-trader-skill",
+  "description": "11 Claude skills for Indian day trading: Nifty, Bank Nifty, Sensex, NSE stock options and MCX crude/natural gas. Scanner, news, ORB+VWAP+CPR entry, exit and strike planner, 10,000-path time machine, lot sizing with charges, risk manager, Dhan/IIFL/paper order executor (never without your yes), alerts, results analyst, bulk/block/insider tracker.",
+  "version": "1.0.0",
+  "author": {"name": "Prabhat Kumar Malviya", "url": "https://github.com/busykya"},
+  "homepage": "https://github.com/busykya/india-day-trader-skill",
+  "repository": "https://github.com/busykya/india-day-trader-skill",
+  "license": "MIT",
+  "keywords": ["claude-skills", "nifty", "banknifty", "sensex", "options", "mcx", "nse", "day-trading", "india"],
+  "skills": "./"
+}

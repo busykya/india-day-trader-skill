@@ -1,0 +1,7 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "india-day-trader-skill",
+  "description": "The India Day Trader skill pack for Claude",
+  "owner": {"name": "Prabhat Kumar Malviya", "url": "https://github.com/busykya"},
+  "plugins": [{"name": "india-day-trader-skill", "description": "11 Claude skills for Indian intraday option buying on NSE, BSE and MCX.", "source": "./", "category": "productivity", "homepage": "https://github.com/busykya/india-day-trader-skill"}]
+}
