@@ -1,19 +1,6 @@
 ---
-name: india-exit
-description: >-
-  Exit Planner for Indian option buying. Sets the stop, the target, the
-  strike and the time exit before the entry: stop on the underlying
-  (opening-range midpoint, CPR, ATR, % or a price), target at an R multiple
-  or a pivot level, picks the strike from the option chain (ATM, or ITM on an
-  index expiry day to cut theta) and converts the levels into option premium
-  stop and target with the chain's delta and gamma; flat by 15:15 (15:00 on
-  expiry day, 23:15 on MCX). Refuses a stop on the wrong side, a stop inside
-  the noise, a premium stop over 40%, or an illiquid strike. Checks the
-  target against the move the option market prices for the rest of the
-  day (sigmas and touch odds) and theta per day. Writes
-  trader/plan.json. Use when the user says "where is my stop", "which
-  strike", "set stop and target", "plan the exit", "risk reward", or right
-  after india-entry triggers.
+name: "india-exit"
+description: 'Exit Planner for Indian option buying. Sets the stop, the target, the strike and the time exit before the entry: stop on the underlying (opening-range midpoint, CPR, ATR, % or a price), target at an R multiple or a pivot level, picks the strike from the option chain (ATM, or ITM on an index expiry day to cut theta) and converts the levels into option premium stop and target with the chain''s delta and gamma; flat by 15:15 (15:00 on expiry day, 23:15 on MCX). Refuses a stop on the wrong side, a stop inside the noise, a premium stop over 40%, or an illiquid strike. Checks the target against the move the option market prices for the rest of the day (sigmas and touch odds) and theta per day. Writes trader/plan.json. Use when the user says "where is my stop", "which strike", "set stop and target", "plan the exit", "risk reward", or right after india-entry triggers.'
 argument-hint: "[symbol] [CE|PE] [entry]"
 ---
 
@@ -33,9 +20,23 @@ python3 "${CLAUDE_SKILL_DIR}/exit.py" plan --symbol HCLTECH --side CE --entry 16
 
 ## Data
 
-The option chain from INDmoney `get_indian_stocks_option_chain` (nearest expiry, or
-`use_expiry_date` for another) saved as-is, or the Dhan connector's chain. MCX chains
-carry no Greeks: the tool then assumes delta by moneyness and says so.
+The option chain from INDmoney `get_indian_stocks_option_chain` saved as-is, or the Dhan
+connector's chain. MCX chains carry no Greeks: the tool then computes delta and gamma from the IV it solves
+from the premium (and only assumes them by moneyness if no IV can be solved).
+
+Calling the INDmoney chain tool (get this right the first time):
+- `use_expiry_date` is a boolean, never a date. Nearest expiry: `use_expiry_date: false`.
+  A chosen expiry: `use_expiry_date: true` plus `expiry_date: "2026-12-29"` (quoted string,
+  YYYY-MM-DD or YYYYMMDD).
+- Correct: `{"ind_key": "INDS33701", "use_expiry_date": true, "expiry_date": "2026-12-29", "strikes_around_atm": 4}`
+- Wrong: `"use_expiry_date": 2026-12-29` (a date in a boolean field, and unquoted, so it is
+  invalid JSON and the call is rejected with "could not be parsed as JSON").
+- Quote every `ind_key` and every date. `expiry_date` must be on the chain's `expiry_list`;
+  if unsure, call once with `use_expiry_date: false`, read `expiry_list`, then call again.
+- If the tool's schema is not loaded (deferred tool, or the call is wrapped as
+  `__unparsedToolInput`), load it with ToolSearch `select:<tool_name>` before calling.
+- Never resend a failed call unchanged: fix the argument the error names, retry once, then
+  report the failure plainly.
 
 ## Volatility check (warnings, never a block)
 
@@ -45,7 +46,6 @@ target needs and the odds of price even touching it, and theta per day as % of p
 - Target over 1 sigma: say so and offer a nearer target (1R, or the call/put wall).
 - Theta 10%+ of premium per day: flat by the flat-by time, never overnight.
 - Strike IV far above ATM: you are overpaying; ATM or ITM is cheaper.
-- MCX chains have no greeks: delta and gamma are computed from the solved IV, not assumed.
 
 ## Rules
 

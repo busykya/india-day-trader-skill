@@ -1,17 +1,6 @@
 ---
-name: india-scanner
-description: >-
-  Chart Scanner for Indian markets. Finds today's setups across NSE stocks,
-  Nifty, Bank Nifty, Sensex and MCX: 20-day breakouts/breakdowns on volume,
-  NR7, inside days, narrow CPR, 3-day trends, RSI stretch, opening-range
-  breaks so far today, and an option-chain read (PCR, call wall, put wall,
-  max pain, ATM straddle, OI build-up per strike) and a volatility read (IV
-  solved from premiums, IV vs HV20, put skew, the move priced in). Writes
-  trader/watchlist.json for india-news and india-entry. Use when the user says "scan the market", "find setups",
-  "which stocks are trending today", "what is breaking out", "best option
-  setup today", "OI analysis", "where is support and resistance", "build my
-  watchlist", "is IV high", "are options cheap", "IV vs HV", "expected move",
-  or at the start of the trading day.
+name: "india-scanner"
+description: 'Chart Scanner for Indian markets. Finds today''s setups across NSE stocks, Nifty, Bank Nifty, Sensex and MCX: 20-day breakouts/breakdowns on volume, NR7, inside days, narrow CPR, 3-day trends, RSI stretch, opening-range breaks so far today, and an option-chain read (PCR, call wall, put wall, max pain, ATM straddle, OI build-up per strike) and a volatility read (IV solved from premiums, IV vs HV20, put skew, the move priced in). Writes trader/watchlist.json for india-news and india-entry. Use when the user says "scan the market", "find setups", "which stocks are trending today", "what is breaking out", "best option setup today", "OI analysis", "where is support and resistance", "build my watchlist", "is IV high", "are options cheap", "IV vs HV", "expected move", or at the start of the trading day.'
 argument-hint: "[symbols or index]"
 ---
 
@@ -47,8 +36,42 @@ Prefer the user's connected tools and save each tool result as-is (JSON) to a fi
    NIFTY 50 (INDI00012), BANK NIFTY (INDI00024), SENSEX (INDI00050), F&O stocks, and MCX
    futures keys from `lookup_ind_keys(filter_type="IN_COMMODITY")` -> `trader/chains/<NAME>.json`.
    The Dhan connector's option chain (with Greeks) is a fine alternative.
+   See "INDmoney call rules" below: the expiry arguments are easy to get wrong.
 5. **Global cues** before 9:15: GIFT Nifty, US close, Asia, crude, dollar/rupee, FII/DII
    (web search). Say each source and its time.
+
+## INDmoney call rules (read before the first call)
+
+These come from a real failure: a call to `get_indian_stocks_option_chain` was rejected
+with "could not be parsed as JSON" because the arguments were
+`{"ind_key": "INDS33701", "use_expiry_date": 2026-12-29, "strikes_around_atm": 4}`.
+Two mistakes caused it, and the same call was then repeated unchanged three times.
+
+1. **`use_expiry_date` is a boolean, never a date.** It only says whether you are choosing an
+   expiry. The date itself goes in a separate `expiry_date` argument, as a quoted string.
+   - Nearest expiry: `use_expiry_date: false` and no `expiry_date`.
+   - A chosen expiry: `use_expiry_date: true` and `expiry_date: "2026-12-29"`
+     (YYYY-MM-DD or YYYYMMDD, quoted).
+   - Correct example:
+     `{"ind_key": "INDS33701", "use_expiry_date": true, "expiry_date": "2026-12-29", "strikes_around_atm": 4}`
+2. **Every date is a quoted string.** `2026-12-29` without quotes is not valid JSON (it is
+   neither a string nor a number). Also quote every `ind_key`.
+3. **`expiry_date` must be an expiry the instrument really has.** If unsure, call once with
+   `use_expiry_date: false`, read `expiry_list` in the result, then call again with one of
+   those values. A date that is not on the list is rejected.
+4. **If the tool's schema is not loaded, load it first.** When a tool shows up only as a name
+   (deferred), or your call comes back wrapped as `__unparsedToolInput`, do not guess the
+   arguments. Run ToolSearch with `select:<tool_name>`, read the parameter types, then call.
+5. **Never repeat a failed call unchanged.** A validation error names the problem. Fix the
+   argument it points at (type, quoting, missing field) or reload the schema, then retry once.
+   If the second try fails, say so plainly instead of looping.
+6. **Other argument rules seen in practice:**
+   - `get_indian_stocks_ohlc` needs both `interval` and `lookback`.
+   - `get_indian_stocks_details` takes at most 10 `ind_keys` per call.
+   - `lookup_ind_keys` takes `names` (up to 10), plus an optional `filter_type`
+     (`IN_STOCKS`, `IN_STOCKS_FNO`, `IN_COMMODITY`).
+   - `get_indian_stocks_movers` needs a category such as `top-gainers`.
+   - MCX option chains carry no greeks. For one contract's greeks use `get_indian_stocks_details`.
 
 ## Reading the results
 
