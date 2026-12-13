@@ -11,6 +11,10 @@ translates the levels into option premium with the chain's delta and gamma.
 --target 1.5R (default) | 1R | 2R | <price> | r1 | s1 | cpr-r2 ...
 --strike ATM (default) | ITM1 | OTM1 ; on an index expiry day ATM is replaced by
          ITM1 unless --strike is given, to cut the theta bleed.
+Volatility check (from the chain's premiums, Black-76): the strike's IV, the
+1-sigma move priced for the rest of today, how many sigmas the target asks for,
+and theta per day as a share of the premium. Chains without greeks (MCX) get
+delta/gamma computed from the solved IV instead of assumed.
 Writes trader/plan.json for the Time Machine, Budget, Risk and Alerts.
 """
 import argparse
@@ -94,7 +98,11 @@ def plan(sym, side, entry, stop_rule="or-mid", target_rule="1.5R", chain=None, e
         ltp = leg.get("ltp") or 0
         delta = leg.get("delta")
         gamma = leg.get("gamma") or 0
-        if delta is None:          # MCX chains carry no greeks: assume by moneyness
+        vol = vol_check(chain, leg, side, entry, target, now, cfg, ex)
+        if delta is None and vol.get("delta") is not None:   # MCX chains: compute from the solved IV
+            delta, gamma = vol["delta"], vol["gamma"]
+            greeks = "computed from premium (Black-76, IV %.1f%%)" % vol["iv"]
+        elif delta is None:        # no greeks and no IV: assume by moneyness
             delta = 0.5 if mode == "ATM" else (0.62 if mode.startswith("ITM") else 0.38)
             delta = delta if up else -delta
             gamma = 0
@@ -118,8 +126,50 @@ def plan(sym, side, entry, stop_rule="or-mid", target_rule="1.5R", chain=None, e
                          "lot": lot, "slug": leg.get("slug"), "id": leg.get("id"),
                          "bid": leg.get("bid"), "ask": leg.get("ask"),
                          "risk_per_lot": m.r2((ltp - p_stop) * lot) if lot else None,
-                         "reward_per_lot": m.r2((p_tgt - ltp) * lot) if lot else None}
+                         "reward_per_lot": m.r2((p_tgt - ltp) * lot) if lot else None,
+                         "vol": {k: vol[k] for k in vol if k not in ("delta", "gamma")}}
+        doc["checks"] = vol.get("checks", [])
     return doc
+
+
+def vol_check(chain, leg, side, entry, target, now, cfg, exchange):
+    """IV of the chosen strike, the priced move for the rest of today, sigmas the target needs,
+    theta per day vs premium. Warnings only: they inform, they do not block the plan."""
+    out = {"checks": []}
+    try:
+        v = m.chain_vol(chain, now, cfg, exchange)
+    except Exception as e:  # never let the check break the plan
+        out["checks"].append("volatility check skipped: %s" % e)
+        return out
+    row = next((r for r in v["rows"] if r["strike"] == leg["strike"]), None)
+    lg = (row or {}).get(side.lower(), {})
+    out.update(iv=lg.get("iv"), atm_iv=v["atm_iv"], delta=lg.get("delta"), gamma=lg.get("gamma"),
+               theta_day=lg.get("theta"), move_rest_of_day=v["move_rest_of_day"], move_one_day=v["move_one_day"],
+               days_left=v["days_left"])
+    if not lg.get("iv"):
+        out["checks"].append("no IV for this strike (premium missing or below intrinsic)")
+        return out
+    dist = abs(target - entry)
+    sig = v["move_rest_of_day"] or v["move_one_day"]
+    if sig:
+        out["target_sigma"] = round(dist / sig, 2)
+        out["touch_odds_pct"] = round(2 * (1 - m._ncdf(dist / sig)) * 100, 1)   # reflection principle
+        if out["target_sigma"] > 1.0:
+            out["checks"].append("target needs %.1f sigma of the %s move priced in (+/-%.0f pts): the option "
+                                 "market gives about %.0f%% odds of price even touching it; consider a nearer target"
+                                 % (out["target_sigma"], "rest-of-today" if v["move_rest_of_day"] else "one-day", sig,
+                                    out["touch_odds_pct"]))
+    prem = leg.get("ltp") or 0
+    th = leg.get("theta") if leg.get("theta") is not None else lg.get("theta")
+    if prem and th:
+        out["theta_pct_day"] = round(abs(th) / prem * 100, 1)
+        if out["theta_pct_day"] >= 10:
+            out["checks"].append("theta eats %.0f%% of the premium per day: exit by the flat-by time, "
+                                 "never carry it overnight" % out["theta_pct_day"])
+    if v["atm_iv"] and lg["iv"] > v["atm_iv"] * 1.25:
+        out["checks"].append("this strike's IV %.1f%% is far above ATM %.1f%%: you are overpaying; ATM/ITM is cheaper"
+                             % (lg["iv"], v["atm_iv"]))
+    return out
 
 
 def describe(p):
@@ -135,8 +185,19 @@ def describe(p):
             o["expiry"], o["premium"], o["stop"], o["target"], o["lot"]))
         lines.append("  per lot: risk %s, reward %s  (greeks %s; time decay not included)" % (
             m.inr(o["risk_per_lot"]), m.inr(o["reward_per_lot"]), o["greeks"]))
+        vv = o.get("vol") or {}
+        if vv.get("iv"):
+            mv = vv.get("move_rest_of_day") or vv.get("move_one_day")
+            lines.append("  volatility: strike IV %.1f%% (ATM %.1f%%), priced move +/-%s %s, target = %s sigma (touch odds ~%s%%), "
+                         "theta %s/day%s" % (vv["iv"], vv.get("atm_iv") or 0, mv,
+                                             "rest of today" if vv.get("move_rest_of_day") else "per session",
+                                             vv.get("target_sigma", "?"), vv.get("touch_odds_pct", "?"), vv.get("theta_day"),
+                                             " (%.1f%% of premium)" % vv["theta_pct_day"] if vv.get("theta_pct_day")
+                                             else ""))
     else:
         lines.append("  no option chain given: pass --chain to pick the strike and premium levels")
+    for c in p.get("checks", []):
+        lines.append("  CHECK: " + c)
     for pr in p["problems"]:
         lines.append("  PROBLEM: " + pr)
     if not p["problems"]:

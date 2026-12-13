@@ -8,7 +8,9 @@ description: >-
   index expiry day to cut theta) and converts the levels into option premium
   stop and target with the chain's delta and gamma; flat by 15:15 (15:00 on
   expiry day, 23:15 on MCX). Refuses a stop on the wrong side, a stop inside
-  the noise, a premium stop over 40%, or an illiquid strike. Writes
+  the noise, a premium stop over 40%, or an illiquid strike. Checks the
+  target against the move the option market prices for the rest of the
+  day (sigmas and touch odds) and theta per day. Writes
   trader/plan.json. Use when the user says "where is my stop", "which
   strike", "set stop and target", "plan the exit", "risk reward", or right
   after india-entry triggers.
@@ -35,6 +37,16 @@ The option chain from INDmoney `get_indian_stocks_option_chain` (nearest expiry,
 `use_expiry_date` for another) saved as-is, or the Dhan connector's chain. MCX chains
 carry no Greeks: the tool then assumes delta by moneyness and says so.
 
+## Volatility check (warnings, never a block)
+
+From the chain's premiums (Black-76, IV solved because INDmoney sends `iv: 0`):
+the strike's IV vs ATM, the 1-sigma move priced for the rest of today, how many sigmas the
+target needs and the odds of price even touching it, and theta per day as % of premium.
+- Target over 1 sigma: say so and offer a nearer target (1R, or the call/put wall).
+- Theta 10%+ of premium per day: flat by the flat-by time, never overnight.
+- Strike IV far above ATM: you are overpaying; ATM or ITM is cheaper.
+- MCX chains have no greeks: delta and gamma are computed from the solved IV, not assumed.
+
 ## Rules
 
 - The stop lives on the underlying; the premium stop is its translation. Both go on the
@@ -46,7 +58,7 @@ carry no Greeks: the tool then assumes delta by moneyness and says so.
 ## Output
 
 One block: underlying entry/stop/target and R:R, the strike and expiry, premium entry/stop/
-target, risk and reward per lot, flat-by time, and any PROBLEM. Then "Next: /india-timemachine".
+target, risk and reward per lot, the volatility line, flat-by time, any CHECK and any PROBLEM. Then "Next: /india-timemachine".
 
 ## What it never does
 
