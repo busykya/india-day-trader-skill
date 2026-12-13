@@ -2,6 +2,7 @@
 """Offline end-to-end tests: python3 -m unittest discover -s tests -v"""
 import datetime as dt
 import json
+import math
 import os
 import subprocess
 import sys
@@ -122,6 +123,56 @@ class Flow(unittest.TestCase):
         rc, out = run("india-scanner", "scan.py", "oi", "--chain", self.chain, cwd=self.tmp)
         self.assertEqual(rc, 0, out)
         self.assertIn("call wall", out)
+
+    def test_scanner_vol(self):
+        rc, out = run("india-scanner", "scan.py", "--now", "2026-12-10 10:20", "vol", "--chain", self.chain,
+                      cwd=self.tmp)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("priced 1-sigma move", out)
+
+    def test_exit_has_volatility_line(self):
+        rc, out = run("india-exit", "exit.py", "plan", "--symbol", "NIFTY", "--side", "CE", "--entry", "26000",
+                      "--stop", "pct:0.25", "--target", "2R", "--chain", self.chain, "--now", "2026-12-10 10:20",
+                      cwd=self.tmp)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("volatility:", out)
+
+
+
+class OptionMath(unittest.TestCase):
+    def test_iv_round_trip_and_parity(self):
+        F, K, t = 26000.0, 26100.0, 4 / 365.0
+        for right in ("C", "P"):
+            p = m.b76_price(F, K, t, 0.13, right)
+            self.assertAlmostEqual(m.implied_vol(p, F, K, t, right), 0.13, places=4)
+        c, p = m.b76_price(F, K, t, 0.13, "C"), m.b76_price(F, K, t, 0.13, "P")
+        self.assertAlmostEqual(c - p, (F - K) * math.exp(-m.RISK_FREE * t), places=6)
+        self.assertIsNone(m.implied_vol(0.01, F, 25000, t, "C"))        # below intrinsic
+
+    def test_buildup_tags(self):
+        self.assertEqual(m.buildup(5, 10), "long build-up")
+        self.assertEqual(m.buildup(-5, 10), "short build-up")
+        self.assertEqual(m.buildup(5, -10), "short covering")
+        self.assertEqual(m.buildup(-5, -10), "long unwinding")
+        self.assertIn("bullish", m.OI_READ[("PE", "short build-up")])
+
+    def test_hist_vol(self):
+        bars = [{"c": 100 * (1.01 if i % 2 else 0.99) ** 0} for i in range(30)]
+        self.assertAlmostEqual(m.hist_vol(bars), 0.0)
+
+    def test_chain_vol_solves_iv_when_chain_sends_zero(self):
+        spot, t_now = 26000.0, m.now_ist("2026-12-10 10:00")
+        t = m.years_to_expiry("20261215", t_now)
+        rows = []
+        for k in range(25800, 26250, 50):
+            rows.append({"strike_price": k,
+                         "call_data": {"current_price": round(m.b76_price(spot, k, t, 0.12, "C"), 2), "iv": 0},
+                         "put_data": {"current_price": round(m.b76_price(spot, k, t, 0.12, "P"), 2), "iv": 0}})
+        ch = m.parse_chain({"entity_details": {"name": "NIFTY 50", "live_price": spot},
+                            "selected_expiry": "20261215", "option_chain_data": rows})
+        v = m.chain_vol(ch, t_now)
+        self.assertAlmostEqual(v["atm_iv"], 12.0, delta=0.15)
+        self.assertTrue(v["move_rest_of_day"] and v["move_to_expiry"] > v["move_one_day"])
 
 
 if __name__ == "__main__":

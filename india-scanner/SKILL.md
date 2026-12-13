@@ -5,11 +5,13 @@ description: >-
   Nifty, Bank Nifty, Sensex and MCX: 20-day breakouts/breakdowns on volume,
   NR7, inside days, narrow CPR, 3-day trends, RSI stretch, opening-range
   breaks so far today, and an option-chain read (PCR, call wall, put wall,
-  max pain, ATM straddle). Writes trader/watchlist.json for india-news and
-  india-entry. Use when the user says "scan the market", "find setups",
+  max pain, ATM straddle, OI build-up per strike) and a volatility read (IV
+  solved from premiums, IV vs HV20, put skew, the move priced in). Writes
+  trader/watchlist.json for india-news and india-entry. Use when the user says "scan the market", "find setups",
   "which stocks are trending today", "what is breaking out", "best option
   setup today", "OI analysis", "where is support and resistance", "build my
-  watchlist", or at the start of the trading day.
+  watchlist", "is IV high", "are options cheap", "IV vs HV", "expected move",
+  or at the start of the trading day.
 argument-hint: "[symbols or index]"
 ---
 
@@ -25,6 +27,7 @@ python3 "${CLAUDE_SKILL_DIR}/scan.py" daily --dir trader/candles/daily --write  
 python3 "${CLAUDE_SKILL_DIR}/scan.py" daily --symbols RELIANCE,HCLTECH,ETERNAL     # Yahoo .NS, if reachable
 python3 "${CLAUDE_SKILL_DIR}/scan.py" orb --dir trader/candles/5m --at 10:15
 python3 "${CLAUDE_SKILL_DIR}/scan.py" oi --chain trader/chains/NIFTY.json --chain trader/chains/SENSEX.json
+python3 "${CLAUDE_SKILL_DIR}/scan.py" vol --chain trader/chains/NIFTY.json --daily trader/candles/daily/NIFTY.json --write
 ```
 
 ## Getting the data (connectors first)
@@ -53,6 +56,18 @@ Prefer the user's connected tools and save each tool result as-is (JSON) to a fi
 - OI: the biggest call OI strike is resistance writers defend; the biggest put OI is support.
   The ATM straddle is the move priced in by expiry. Fresh writing (OI up, price down) matters
   more than the total.
+- OI build-up (price change vs OI change, per strike): PE short build-up = writers defend
+  below (support, bullish); CE short build-up = writers defend above (bearish); CE short
+  covering = call writers running (bullish); PE short covering = bearish. The tool tags
+  strikes even where INDmoney sends no tag.
+- Volatility (`vol`). INDmoney sends `iv: 0`, so IV is solved from each premium (Black-76 on
+  the put-call-parity forward; its deltas match INDmoney's). Read it as an option BUYER:
+  - IV/HV20 under 0.9: options are cheap against recent movement, buying has the wind behind it.
+  - 0.9-1.25: fair. Over 1.25: expensive; prefer ITM, smaller size, or skip, and expect IV to
+    drop after results, RBI or expiry (IV crush).
+  - Put skew > +0.5 pt: puts dearer, the market fears a fall. Calls dearer: upside chase.
+  - The 1-sigma move "for the rest of today" is what the market prices; a target beyond it
+    needs luck. Theta is charged every calendar day, weekends included.
 - Prefer names with a reason (news, results, sector move, deal) on top of the chart: check
   with india-news.
 - Index expiries (2026): Nifty weekly on Tuesday, Sensex weekly on Thursday, Bank Nifty
@@ -61,7 +76,8 @@ Prefer the user's connected tools and save each tool result as-is (JSON) to a fi
 ## Output
 
 A ranked shortlist (top 3-5), each with the setup, the side, the level that confirms it,
-the level that kills it, and the option liquidity. Then: "Next: /india-news, then /india-entry."
+the level that kills it, the option liquidity, and for indices the IV/HV verdict and today's
+priced move. Then: "Next: /india-news, then /india-entry."
 
 ## What it never does
 

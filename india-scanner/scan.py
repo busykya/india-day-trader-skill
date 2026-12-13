@@ -5,13 +5,18 @@
   python3 scan.py daily --symbols RELIANCE,HCLTECH,ETERNAL   # live Yahoo daily, if reachable
   python3 scan.py orb --dir intraday/ --at 10:15 # opening-range breaks so far today (5m files)
   python3 scan.py oi --chain nifty.json --chain banknifty.json   # option-chain read
+  python3 scan.py vol --chain nifty.json --daily nifty-1d.json    # IV, IV vs HV, priced move
   python3 scan.py daily --dir candles/ --write  # -> trader/watchlist.json
 
 Daily setups (scored): 20-day breakout / breakdown on volume, NR7 (narrowest
 range of 7 days), inside day, narrow CPR for tomorrow (< 0.25% wide: trend day
 more likely), 3+ day trend with closes at the high/low, RSI(14) stretch,
 volume surge (> 2x 20-day average). Option-chain read: PCR, call wall,
-put wall, max pain, ATM straddle (the move the market prices in).
+put wall, max pain, ATM straddle (the move the market prices in), and an OI
+build-up read per strike (price change vs OI change, also where the chain has no tag).
+Volatility read (vol): IV of every strike solved from its premium (INDmoney sends
+iv=0), ATM IV, put skew, the 1-sigma move priced for the rest of today / one day /
+to expiry, HV20 from daily candles and the IV/HV verdict for an option BUYER.
 Data: INDmoney get_indian_stocks_ohlc (1day, 1y) or nse-bhavcopy history saved
 per symbol; Yahoo .NS when reachable.
 """
@@ -100,6 +105,35 @@ def orb_scan(sym, bars, at, minutes=15):
     return None
 
 
+def buildup_lines(ch, n=8):
+    """Strongest OI changes near the money, tagged price-vs-OI with what they say about the underlying."""
+    items = []
+    for r in ch["rows"]:
+        for side in ("ce", "pe"):
+            leg = r[side]
+            tag = m._norm_tag(leg.get("trend")) or m.buildup(leg.get("chg_pct"), leg.get("oi_chg_pct"))
+            if tag:
+                items.append((abs(leg.get("oi_chg_pct") or 0) * (leg.get("oi") or 0),
+                              "%s %s %s (OI %+.0f%%): %s" % (int(r["strike"]), side.upper(), tag,
+                                                             leg.get("oi_chg_pct") or 0,
+                                                             m.OI_READ.get((side.upper(), tag), "?"))))
+    items.sort(key=lambda x: -x[0])
+    return [t for _, t in items[:n]]
+
+
+def vol_report(chain_file, daily_file, now, cfg):
+    ch = m.parse_chain(m.read_json(chain_file))
+    sym = m.norm_symbol(ch.get("name") or os.path.basename(chain_file).split(".")[0])
+    v = m.chain_vol(ch, now, cfg, m.exchange_of(sym))
+    hv = None
+    if daily_file:
+        d = [b for b in m.load_candles(daily_file) if b["t"].date() < now.date() or now.time() >= dt.time(15, 30)]
+        hv = m.hist_vol(d, 20)
+    v["hv20"] = round(hv * 100, 2) if hv else None
+    v["iv_hv"], v["iv_hv_read"] = m.iv_hv_read(v["atm_iv"], v["hv20"])
+    return v
+
+
 def files(dir_):
     out = {}
     for f in sorted(glob.glob(os.path.join(dir_, "*.json")) + glob.glob(os.path.join(dir_, "*.csv"))):
@@ -125,8 +159,59 @@ def main(argv=None):
     p = sub.add_parser("oi")
     p.add_argument("--chain", action="append", required=True)
     p.add_argument("--json", action="store_true")
+    p = sub.add_parser("vol")
+    p.add_argument("--chain", action="append", required=True)
+    p.add_argument("--daily", action="append", default=[], help="daily candles, same order as --chain")
+    p.add_argument("--strikes", type=int, default=3, help="strikes each side of ATM to print")
+    p.add_argument("--config")
+    p.add_argument("--write", action="store_true", help="-> trader/vol.json")
+    p.add_argument("--json", action="store_true")
     args = a.parse_args(argv)
     now = m.now_ist(args.now)
+
+    if args.cmd == "vol":
+        cfg = m.load_config(args.config)
+        out = []
+        for i, f in enumerate(args.chain):
+            v = vol_report(f, args.daily[i] if i < len(args.daily) else None, now, cfg)
+            out.append(v)
+            if args.json:
+                continue
+            print("%s spot %s  forward %s  expiry %s (%.1f days)" % (v["name"], v["spot"], v["forward"],
+                                                                     v["expiry"], v["days_left"]))
+            if not v["atm_iv"]:
+                print("  no IV: premiums missing or below intrinsic value")
+                continue
+            print("  ATM %s  IV %.2f%%   put skew %s" % (
+                int(v["atm"]), v["atm_iv"],
+                "%+.2f pts (puts dearer: downside fear)" % v["put_skew"] if (v["put_skew"] or 0) > 0.5 else
+                "%+.2f pts (calls dearer: upside chase)" % v["put_skew"] if (v["put_skew"] or 0) < -0.5 else
+                "flat" if v["put_skew"] is not None else "n/a"))
+            mv = "  priced 1-sigma move (68%%): +/-%s to expiry, +/-%s per session" % (v["move_to_expiry"],
+                                                                                     v["move_one_day"])
+            if v["move_rest_of_day"]:
+                mv += ", +/-%s for the rest of today" % v["move_rest_of_day"]
+            print(mv)
+            if v["hv20"]:
+                print("  HV20 %.2f%%  IV/HV %s: %s" % (v["hv20"], v["iv_hv"], v["iv_hv_read"]))
+            else:
+                print("  HV20 n/a: pass --daily with 21+ daily candles for the IV vs HV verdict")
+            rows = v["rows"]
+            ai = [r["strike"] for r in rows].index(v["atm"])
+            print("  strike    CE iv  delta  theta/day |  PE iv  delta  theta/day")
+            for r in rows[max(0, ai - args.strikes): ai + args.strikes + 1]:
+                c, p_ = r["ce"], r["pe"]
+                print("  %-8s %6s %6s %9s | %6s %6s %9s" % (
+                    int(r["strike"]), c.get("iv") or "-", c.get("delta", "-"), c.get("theta", "-"),
+                    p_.get("iv") or "-", p_.get("delta", "-"), p_.get("theta", "-")))
+            print("  Buyer's rule: a target further than the move priced for the time you hold needs luck,")
+            print("  and theta is charged every day (weekends included) until expiry.")
+        if args.write:
+            m.write_json(m.tpath("vol.json"), {"created": now.isoformat(),
+                                               "items": [{k: x[k] for k in x if k != "rows"} for x in out]})
+        if args.json:
+            print(m.json.dumps(out, indent=2))
+        return 0
 
     if args.cmd == "oi":
         out = []
@@ -134,9 +219,7 @@ def main(argv=None):
             ch = m.parse_chain(m.read_json(f))
             s = m.chain_summary(ch)
             s.update(name=ch["name"], spot=ch["spot"], expiry=ch["expiry"], pcr=ch["pcr"])
-            build = [r for r in ch["rows"] for side in ("ce", "pe") if (r[side].get("trend") or "")]
-            s["buildup"] = ["%s %s %s" % (int(r["strike"]), side.upper(), r[side]["trend"]) for r in build
-                            for side in ("ce", "pe") if r[side].get("trend")][:8]
+            s["buildup"] = buildup_lines(ch)
             out.append(s)
             if not args.json:
                 print("%s spot %s  expiry %s  PCR %s (in view %s)" % (s["name"], s["spot"], s["expiry"], s["pcr"],

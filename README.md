@@ -14,6 +14,12 @@ for India from Jake Schincariol's MIT-licensed
 
 Free, MIT, standard-library Python 3.8+. Nothing to pip install.
 
+**New in 1.1:** volatility for option buyers. INDmoney's chain sends `iv: 0`, so the pack now
+solves IV from every premium (Black-76 on the put-call-parity forward), compares it with
+20-day realised volatility, shows the 1-sigma move priced for the rest of the day, checks
+your target against it, and tags OI build-up on every strike. Ideas adapted from the
+MIT-licensed [Vikalp](https://github.com/biranjan01/vikalp) options lab.
+
 > **Not investment advice.** SEBI's own study found that over nine in ten
 > individual F&O traders lose money. This is software that reads data and does
 > arithmetic. Paper trading is the default and nothing is ever placed without your yes.
@@ -50,10 +56,10 @@ sh india-day-trader-skill/install.sh
 
 | command | job | what it does |
 | --- | --- | --- |
-| `/india-scanner` | Chart Scanner | 20-day breakouts on volume, NR7, inside days, narrow CPR, ORB breaks, and the option-chain read: PCR, call/put walls, max pain, ATM straddle |
+| `/india-scanner` | Chart Scanner | 20-day breakouts on volume, NR7, inside days, narrow CPR, ORB breaks, and the option-chain read: PCR, call/put walls, max pain, ATM straddle, OI build-up; IV solved from premiums, IV vs HV20, put skew, priced move |
 | `/india-news` | News Monitor | Tags results, orders, deals, block deals, ratings, SEBI/RBI, promoter, F&O ban and macro (Fed, crude, rupee, GIFT Nifty) headlines; new only |
 | `/india-entry` | Entry Timer | First 5-minute close beyond the opening range AND VWAP AND the CPR: CE or PE |
-| `/india-exit` | Exit Planner | Underlying stop/target, the strike (ITM on expiry day), premium stop/target from delta and gamma, flat-by time |
+| `/india-exit` | Exit Planner | Underlying stop/target, the strike (ITM on expiry day), premium stop/target from delta and gamma, target vs the priced move (sigmas, touch odds), theta per day, flat-by time |
 | `/india-timemachine` | Time Machine | 10,000 replays from the instrument's own bars + every past session the rule fired, in R and ₹ per lot after time decay |
 | `/india-budget` | Budget Manager | Lots that fit your max loss including brokerage, STT 0.15%, exchange charges, GST and stamp duty |
 | `/india-risk` | Risk Manager | PASS/BLOCK: daily loss, trades/day, loss streak, entry window, expiry-day cut-off, F&O ban, spread, events, duplicates |

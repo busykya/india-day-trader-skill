@@ -13,6 +13,8 @@ What is in here
   - Candle loading: INDmoney MCP JSON, Yahoo chart JSON, CSV, or a live Yahoo fetch
   - Option-chain loading: INDmoney MCP option-chain JSON
   - Indicators: VWAP, CPR, opening range, ATR, RSI
+  - Option math: Black-76 price/greeks, implied volatility from the premium
+    (INDmoney sends iv=0), implied forward, HV20, IV/HV, priced move, OI build-up
   - Charges estimate for an option buy+sell round trip (STT 0.15% from 1 Apr 2026)
 
 Facts checked on 2026-12-10. Lot sizes and charges change: trader/config.json
@@ -455,7 +457,7 @@ def parse_chain(doc):
             bid = d.get("buy_price", d.get("bp", d.get("bid")))
             ask = d.get("sell_price", d.get("sp", d.get("ask")))
             row[side] = {"ltp": d.get("current_price", d.get("ltp")), "oi": d.get("oi", 0) or 0,
-                         "oi_chg_pct": d.get("oi_change"), "vol": d.get("volume", d.get("v", 0)) or 0,
+                         "oi_chg_pct": d.get("oi_change"), "chg_pct": d.get("perc_change"), "vol": d.get("volume", d.get("v", 0)) or 0,
                          "iv": d.get("iv"), "delta": d.get("delta"), "theta": d.get("theta"),
                          "gamma": d.get("gamma"), "bid": bid, "ask": ask,
                          "trend": d.get("oi_trend_tag"), "id": d.get("derivative_id"), "slug": d.get("slug")}
@@ -505,6 +507,213 @@ def pick_strike(ch, side, mode="ATM", spot=None):
     leg["strike"] = r["strike"]
     leg["side"] = side.upper()
     return leg
+
+# ---------------------------------------------------------------- option math
+# Black-76 on the forward implied by put-call parity at the ATM strike, so the
+# futures basis / dividends are already inside the price. Ideas adapted from the
+# MIT-licensed Vikalp options lab (github.com/biranjan01/vikalp): IV solved from
+# the premium, then greeks and probabilities from that IV.
+
+RISK_FREE = 0.065          # ~ Indian 91-day T-bill; trader/config.json "risk_free" overrides
+
+
+def _ncdf(x):
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+def _npdf(x):
+    return math.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
+
+
+def expiry_datetime(expiry, exchange="NSE", cfg=None):
+    """'20261215' / '2026-12-15' / date -> the expiry's closing time (IST)."""
+    if isinstance(expiry, dt.datetime):
+        return expiry
+    if isinstance(expiry, dt.date):
+        d = expiry
+    else:
+        d = dt.datetime.strptime(str(expiry).replace("-", "")[:8], "%Y%m%d").date()
+    s = session(d, exchange, cfg)
+    return s[1] if s else dt.datetime.combine(d, EQ_CLOSE, IST)
+
+
+def years_to_expiry(expiry, now, exchange="NSE", cfg=None):
+    """Calendar time left in years (floor: 5 minutes, so expiry-day math stays finite)."""
+    secs = (expiry_datetime(expiry, exchange, cfg) - now).total_seconds()
+    return max(secs, 300.0) / (365.0 * 86400.0)
+
+
+def b76_price(F, K, t, iv, right, r=RISK_FREE):
+    if t <= 0 or iv <= 0:
+        intrinsic = max(0.0, F - K) if right == "C" else max(0.0, K - F)
+        return intrinsic * math.exp(-r * max(t, 0))
+    sd = iv * math.sqrt(t)
+    d1 = (math.log(F / K) + 0.5 * sd * sd) / sd
+    d2 = d1 - sd
+    df = math.exp(-r * t)
+    if right == "C":
+        return df * (F * _ncdf(d1) - K * _ncdf(d2))
+    return df * (K * _ncdf(-d2) - F * _ncdf(-d1))
+
+
+def b76_greeks(F, K, t, iv, right, r=RISK_FREE):
+    """delta, gamma (per 1 point), theta (premium per calendar day), vega (per 1 IV point),
+    prob_itm (risk-neutral chance of expiring in the money)."""
+    sd = iv * math.sqrt(t)
+    d1 = (math.log(F / K) + 0.5 * sd * sd) / sd
+    d2 = d1 - sd
+    df = math.exp(-r * t)
+    call = right == "C"
+    delta = df * (_ncdf(d1) if call else _ncdf(d1) - 1.0)
+    gamma = df * _npdf(d1) / (F * sd)
+    theta = -(F * df * _npdf(d1) * iv) / (2.0 * math.sqrt(t)) / 365.0
+    vega = F * df * _npdf(d1) * math.sqrt(t) / 100.0
+    return {"delta": round(delta, 3), "gamma": round(gamma, 6), "theta": round(theta, 2),
+            "vega": round(vega, 2), "prob_itm": round(_ncdf(d2) if call else _ncdf(-d2), 3)}
+
+
+def implied_vol(price, F, K, t, right, r=RISK_FREE, lo=0.005, hi=5.0):
+    """Solve IV (decimal) from the option's premium; None when the price is below
+    intrinsic value or otherwise has no solution."""
+    if not price or price <= 0 or not F or t <= 0:
+        return None
+    if price < b76_price(F, K, t, lo, right, r) - 1e-9 or price > b76_price(F, K, t, hi, right, r):
+        return None
+    for _ in range(100):
+        mid = 0.5 * (lo + hi)
+        if b76_price(F, K, t, mid, right, r) > price:
+            hi = mid
+        else:
+            lo = mid
+        if hi - lo < 1e-6:
+            break
+    return 0.5 * (lo + hi)
+
+
+def implied_forward(ch, t, r=RISK_FREE):
+    """Forward from put-call parity at the strike where call and put premiums are closest."""
+    best = None
+    for row in ch["rows"]:
+        c, p = row["ce"].get("ltp"), row["pe"].get("ltp")
+        if c and p and (best is None or abs(c - p) < abs(best[1] - best[2])):
+            best = (row["strike"], c, p)
+    if best:
+        return best[0] + (best[1] - best[2]) * math.exp(r * t)
+    spot = ch.get("spot")
+    return spot * math.exp(r * t) if spot else None
+
+
+def hist_vol(daily, n=20):
+    """Annualised close-to-close volatility of the last n daily returns (decimal)."""
+    closes = [b["c"] for b in daily if b.get("c")]
+    if len(closes) < n + 1:
+        return None
+    rets = [math.log(closes[i] / closes[i - 1]) for i in range(len(closes) - n, len(closes))]
+    mu = sum(rets) / n
+    var = sum((x - mu) ** 2 for x in rets) / (n - 1)
+    return math.sqrt(var) * math.sqrt(252.0)
+
+
+def priced_move(spot, iv, t_years=None, minutes_left=None, session_minutes=375):
+    """1-sigma (68%) move the option market prices: to expiry (calendar t) or for the rest
+    of today's session (trading-time convention: one session = 1/252 of a year)."""
+    if not (spot and iv):
+        return None
+    if minutes_left is not None:
+        frac = max(0.0, min(1.0, minutes_left / float(session_minutes)))
+        return spot * iv * math.sqrt(frac / 252.0)
+    return spot * iv * math.sqrt(t_years)
+
+
+OI_READ = {  # (option, tag) -> what it says about the underlying
+    ("CE", "long build-up"): "bullish", ("CE", "short build-up"): "bearish (writers defend above)",
+    ("CE", "short covering"): "bullish (call writers exiting)", ("CE", "long unwinding"): "bearish",
+    ("PE", "long build-up"): "bearish", ("PE", "short build-up"): "bullish (writers defend below)",
+    ("PE", "short covering"): "bearish (put writers exiting)", ("PE", "long unwinding"): "bullish",
+}
+
+
+def buildup(price_chg, oi_chg):
+    """Classic price-vs-OI tag for one option leg (changes in % or points)."""
+    if price_chg is None or oi_chg is None or price_chg == 0 or oi_chg == 0:
+        return None
+    if oi_chg > 0:
+        return "long build-up" if price_chg > 0 else "short build-up"
+    return "short covering" if price_chg > 0 else "long unwinding"
+
+
+def _norm_tag(tag):
+    t = (tag or "").lower().replace("-", " ").replace("buildup", "build up").strip()
+    t = t.replace("build up", "build-up")
+    return t or None
+
+
+def chain_vol(ch, now, cfg=None, exchange="NSE"):
+    """IV for every strike (chain IV when > 0, else solved from the premium), the
+    forward, ATM IV, put-minus-call skew, the move priced in, and OI build-up tags."""
+    cfg = cfg or {}
+    r = cfg.get("risk_free", RISK_FREE)
+    t = years_to_expiry(ch["expiry"], now, exchange, cfg)
+    F = implied_forward(ch, t, r)
+    spot = ch.get("spot") or F
+    rows = []
+    for row in ch["rows"]:
+        K = row["strike"]
+        out = {"strike": K}
+        for side, right in (("ce", "C"), ("pe", "P")):
+            leg = row[side]
+            iv = leg.get("iv")
+            iv = iv / 100.0 if iv and iv > 1.5 else (iv or None)
+            src = "chain"
+            if not iv:
+                iv, src = implied_vol(leg.get("ltp"), F, K, t, right, r), "solved"
+            tag = _norm_tag(leg.get("trend")) or buildup(leg.get("chg_pct"), leg.get("oi_chg_pct"))
+            out[side] = {"ltp": leg.get("ltp"), "iv": round(iv * 100, 2) if iv else None, "iv_src": src,
+                         "oi": leg.get("oi"), "oi_chg_pct": leg.get("oi_chg_pct"), "buildup": tag,
+                         "read": OI_READ.get((side.upper(), tag)) if tag else None}
+            if iv and F:
+                out[side].update(b76_greeks(F, K, t, iv, right, r))
+        rows.append(out)
+    atm = min(rows, key=lambda x: abs(x["strike"] - F))["strike"] if rows and F else None
+    a = next((x for x in rows if x["strike"] == atm), None)
+    ivs = [v for v in ((a or {}).get("ce", {}).get("iv"), (a or {}).get("pe", {}).get("iv")) if v]
+    atm_iv = round(sum(ivs) / len(ivs), 2) if ivs else None
+    skew = None
+    if a and len(rows) > 4:
+        i = rows.index(a)
+        lo, hi = rows[max(0, i - 2)], rows[min(len(rows) - 1, i + 2)]
+        if lo["pe"].get("iv") and hi["ce"].get("iv"):
+            skew = round(lo["pe"]["iv"] - hi["ce"]["iv"], 2)
+    s = session(now.date(), exchange, cfg)
+    mins_left = None
+    if s and s[0] <= now <= s[1]:
+        mins_left = (s[1] - now).total_seconds() / 60.0
+    sess_min = ((s[1] - s[0]).total_seconds() / 60.0) if s else 375
+    return {"name": ch.get("name"), "spot": spot, "forward": round(F, 2) if F else None,
+            "expiry": ch.get("expiry"), "days_left": round(t * 365, 2), "atm": atm, "atm_iv": atm_iv,
+            "put_skew": skew,
+            "move_to_expiry": round(priced_move(spot, atm_iv / 100.0, t), 1) if atm_iv else None,
+            "move_rest_of_day": round(priced_move(spot, atm_iv / 100.0, minutes_left=mins_left,
+                                                  session_minutes=sess_min), 1)
+            if atm_iv and mins_left else None,
+            "move_one_day": round(spot * atm_iv / 100.0 / math.sqrt(252.0), 1) if atm_iv else None,
+            "risk_free": r, "rows": rows}
+
+
+def iv_hv_read(atm_iv, hv):
+    """Option BUYER's read of implied vs realised volatility (both in %)."""
+    if not (atm_iv and hv):
+        return None, None
+    ratio = round(atm_iv / hv, 2)
+    if ratio < 0.9:
+        txt = "cheap: options price less movement than the market has been making (good for buyers)"
+    elif ratio <= 1.25:
+        txt = "fair: premium roughly matches recent movement"
+    else:
+        txt = ("expensive: buyers pay for movement the market has not been making; prefer ITM, "
+               "smaller size, or skip (IV crush risk after events)")
+    return ratio, txt
+
 
 # ---------------------------------------------------------------- indicators
 
