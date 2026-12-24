@@ -1,0 +1,1075 @@
+//@version=6
+// ════════════════════════════════════════════════════════════════════════════
+//  MALVIYA ASTRA X v9.9 LITE · OPTION BUYER PRO (mobile table + 24h markets + BOX 11:00-11:30)  (buy CE / buy PE only)
+//  NIFTY · SENSEX · BANKNIFTY (spot or option chart)
+//  CRUDEOILM · NATGASMINI · GOLDM · SILVERM (MCX futures chart)
+//
+//  LIVE CHECKS (all must pass before a BUY):
+//   1 Trend      ADX + Choppiness: trending, or a clear day bias
+//   2 Day bias   first 30 min incl. gap (intraday-momentum research)
+//   3 VWAP       price on the trade's side of VWAP
+//   4 60-min     higher-timeframe trend not against the trade
+//   5 Volatility 5-min ATR ≥ 0.8× its 50-bar average (no dead market) ·
+//                India VIX not collapsing (premium crush)
+//   6 OI         PCR not against the trade · OI wall farther than T1
+//   7 Trap       no fresh trap against the trade
+//   8 Time       inside entry window · not index expiry day
+//  SIGNALS: momentum pullback to VWAP in the day bias, or liquidity breakout.
+//  TOOLS: strike + premium plan · lot sizing from your ₹ risk · R:R box ·
+//   SL trail (cost after T1, T1 after T2) · daily loss / trade limits ·
+//   time-exit countdown · VWAP / EMA 9 / EMA 20 / PDH-PDL / opening range ·
+//   VWAP held/rejected markers · alerts.
+//  PIVOT POINTS (previous-day H/L/C): Classic / Fibonacci / Camarilla, drawn once on the last bar — light, no repainting.
+//  LITE: S/R zones, VIX, 60-min and daily requests removed so it runs on the free TradingView plan.
+//  BOX table cell: green = last box trade hit target · red = SL hit · orange = neither (waiting / live / time exit).
+//  BOX STRATEGY (indices only, switch in settings): high/low of the 11:00-11:30 candles = the box. A candle that CLOSES above it =
+//   BUY CE, below it = BUY PE. Entry = that close. Target = box height from entry. SL = half the box height from entry.
+//   While the box trade is live the chart shows only VWAP + the box + its entry / SL / target (other drawings are hidden).
+//   When the target or SL is hit (or the strategy is switched off) the box leaves the chart; the result stays in the table.
+//  TRACK RECORD = these rules on THIS chart, after costs. Not a promise.
+// ════════════════════════════════════════════════════════════════════════════
+indicator("MALVIYA ASTRA X · Option Buyer Pro", shorttitle = "ASTRA X", overlay = true, max_labels_count = 60, max_boxes_count = 10, max_lines_count = 30, max_bars_back = 200, calc_bars_count = 2000)
+
+// ═════ INPUTS
+const string G0 = "Display"
+layoutIn  = input.string("Mobile", "Layout", options = ["Mobile", "Desktop"], group = G0, display = display.none, tooltip = "Mobile: short values, 10 small rows. Tap a cell for the full text. Desktop: full sentences.")
+showDash  = input.bool(true, "Show table", group = G0, display = display.none)
+txtIn     = input.string("Normal", "Text size", options = ["Tiny", "Small", "Normal", "Large", "Huge"], group = G0, display = display.none)
+dashPosIn = input.string("Top Right", "Position", options = ["Top Right", "Top Center", "Top Left", "Middle Right", "Middle Left", "Bottom Right", "Bottom Center", "Bottom Left"], group = G0, display = display.none)
+dashRows  = input.string("Compact", "Rows", options = ["Compact", "Full"], group = G0, display = display.none, tooltip = "Compact: market, trade, entry, SL, targets, checks. Full: adds size, OI, VWAP, today, test record.")
+dashW     = input.int(0, "Table width (% of chart, 0 = auto)", minval = 0, maxval = 80, group = G0, display = display.none)
+dashBg    = input.color(#161b22, "Table background", group = G0, display = display.none)
+const string GT = "Trading tools"
+riskRs    = input.float(2000, "Risk per trade (₹)", step = 250, group = GT, display = display.none)
+dayLossRs = input.float(5000, "Stop for the day after loss of (₹)", step = 500, group = GT, display = display.none)
+lotOvr    = input.int(0, "Lot size (0 = auto)", minval = 0, group = GT, display = display.none)
+volLoB    = input.float(0.8, "Need ATR ratio ≥ (no dead market)", step = 0.1, group = GT, display = display.none)
+const string GL = "Chart lines (spot / futures chart)"
+showVw  = input.bool(true, "VWAP", group = GL, inline = "vw", display = display.none)
+colVw   = input.color(#ffab00, "", group = GL, inline = "vw", display = display.none)
+wVw     = input.int(2, "width", minval = 1, maxval = 5, group = GL, inline = "vw", display = display.none)
+showE9  = input.bool(true, "EMA 9", group = GL, inline = "e9", display = display.none)
+colE9   = input.color(#29b6f6, "", group = GL, inline = "e9", display = display.none)
+wE9     = input.int(1, "width", minval = 1, maxval = 5, group = GL, inline = "e9", display = display.none)
+showE20 = input.bool(true, "EMA 20", group = GL, inline = "e20", display = display.none)
+colE20  = input.color(#ab47bc, "", group = GL, inline = "e20", display = display.none)
+wE20    = input.int(1, "width", minval = 1, maxval = 5, group = GL, inline = "e20", display = display.none)
+showVwSig = input.bool(true, "Mark VWAP held ✓ / rejected ✗ / crossed", group = GL, display = display.none)
+showPD    = input.bool(true, "Prev-day high / low", group = GL, display = display.none)
+showOR    = input.bool(false, "Opening range high / low", group = GL, display = display.none)
+const string GP = "Pivot points (support / resistance, candle targets)"
+showPv    = input.bool(true, "Pivot points ON / OFF", group = GP, display = display.none, tooltip = "Levels from the previous day's high, low and close. They are fixed for the whole day (no repainting) and are the usual targets and turning points for the next candles. Drawn once, on the last bar only.")
+pvType    = input.string("Classic", "Type", options = ["Classic", "Fibonacci", "Camarilla"], group = GP, display = display.none, tooltip = "Classic: standard floor pivots. Fibonacci: 38.2 / 61.8 / 100% of the previous range. Camarilla: tight levels close to the previous close (good for range days; R3 / S3 are the breakout levels).")
+pvN       = input.int(2, "Levels each side (1-3)", minval = 1, maxval = 3, group = GP, display = display.none)
+const string G1 = "Rules"
+useMom    = input.bool(true, "Signal 1: momentum pullback", group = G1, display = display.none)
+useBrk    = input.bool(true, "Signal 2: liquidity breakout", group = G1, display = display.none)
+momMin    = input.float(0.25, "First-30-min move needed (%)", step = 0.05, group = G1, display = display.none)
+skipExp   = input.bool(true, "Skip index expiry day (NSE/BSE)", group = G1, display = display.none)
+useOiGate = input.bool(true, "Use OI / PCR filter", group = G1, display = display.none)
+winNse    = input.session("0930-1430", "Entry window NSE/BSE", group = G1, display = display.none)
+winMcx    = input.session("0930-2230", "Entry window MCX", group = G1, display = display.none)
+mkt247In  = input.string("Auto", "24h market (crypto / forex)", options = ["Auto", "On", "Off"], group = G1, display = display.none, tooltip = "Auto: crypto and forex charts trade round the clock: no entry window, no time exit, no close at the day change, no India VIX check. Everything else works as before.")
+flatNse   = input.int(915, "Flat time NSE/BSE (minutes from 00:00, 915 = 15:15)", group = G1, display = display.none)
+flatMcx   = input.int(1395, "Flat time MCX (1395 = 23:15)", group = G1, display = display.none)
+maxTrades = input.int(2, "Max trades per day", minval = 1, group = G1, display = display.none)
+maxLossRow = input.int(2, "Stop after N losses", minval = 1, group = G1, display = display.none)
+orbMin    = input.int(15, "Opening range (min)", minval = 5, group = G1, display = display.none)
+chopMax   = input.float(61.8, "Choppy when CHOP above", group = G1, display = display.none)
+adxMin    = input.float(16, "Choppy when ADX below", group = G1, display = display.none)
+rr1       = input.float(1.0, "T1 (R)", step = 0.25, group = G1, display = display.none)
+rr2       = input.float(2.0, "T2 (R)", step = 0.25, group = G1, display = display.none)
+rr3       = input.float(3.0, "T3 (R)", step = 0.25, group = G1, display = display.none)
+costPct   = input.float(0.02, "Cost per trade (% of price)", step = 0.005, group = G1, display = display.none)
+maxPremSL = input.float(35, "Option chart: max premium SL %", group = G1, display = display.none)
+strikeMd  = input.string("Auto", "Strike", options = ["Auto", "ATM", "1 ITM"], group = G1, display = display.none)
+const string GB = "Box strategy 11:00-11:30 (indices)"
+showBox   = input.bool(true, "Box strategy ON / OFF", group = GB, display = display.none, tooltip = "NIFTY / BANKNIFTY / FINNIFTY / SENSEX (spot or option chart), 15-min chart or lower (5-min best). Box = high/low of the box time. A candle CLOSING above the box = BUY CE, below = BUY PE. Entry = that close. Target = box height from entry. SL = half the box height from entry. Off = nothing drawn and no table row.")
+boxClean  = input.bool(true, "Clean chart while a box trade is live (hide other drawings)", group = GB, display = display.none, tooltip = "On: from the box entry until the target / SL is hit, only VWAP, the box and its entry / SL / target are drawn. EMAs, previous-day lines, opening range, S/R zones, VWAP markers and the normal ASTRA trade drawings come back as soon as the box trade ends.")
+boxSess   = input.session("1100-1130", "Box time", group = GB, display = display.none)
+tgtMult   = input.float(1.0, "Target = box height ×", step = 0.25, group = GB, display = display.none)
+slFrac    = input.float(0.5, "SL = box height ×", step = 0.25, group = GB, display = display.none)
+boxEnd    = input.int(1430, "No new box entry at / after (HHMM)", minval = 1131, maxval = 1530, group = GB, display = display.none)
+boxCol    = input.color(#2962ff, "Box colour", group = GB, display = display.none)
+const string G3 = "OI book — paste the lines Claude gives you ('OI check')"
+oiDate = input.string("", "OI book date (YYYY-MM-DD)", group = G3, display = display.none, tooltip = "Type today's date when you paste fresh OI lines. If the date is not today, the PCR / OI-wall filters are switched off, so old walls cannot block trades.")
+b1 = input.string("NIFTY: 0.57, 25500, 25800, 25400, 25200", "1", group = G3, display = display.none, tooltip = "SYMBOL: PCR, call wall near, call wall far, put wall near, put wall far")
+b2 = input.string("SENSEX: 0.57, 83100, 83500, 83000, 82500", "2", group = G3, display = display.none)
+b3 = input.string("BANKNIFTY: 0.77, 63500, 64000, 63000, 62500", "3", group = G3, display = display.none)
+b4 = input.string("CRUDEOILM: 0.79, 7400, 7500, 7300, 7200", "4", group = G3, display = display.none)
+b5 = input.string("NATGASMINI: 0.91, 370, 380, 360, 350", "5", group = G3, display = display.none)
+b6 = input.string("GOLDM: 0.79, 126000, 126500, 125000, 124000", "6", group = G3, display = display.none)
+b7 = input.string("SILVERM: 0.77, 153000, 155000, 150000, 149000", "7", group = G3, display = display.none)
+
+color cBull   = #00e676
+color cBear   = #ff6b6b
+color cAmb    = #ffd740
+color cWht    = #ffffff
+color cKey    = #ffffff
+color cBg     = #0d1117
+bool  mobile  = layoutIn == "Mobile"
+string lblSz  = mobile ? size.small : size.large
+string tagSz  = mobile ? size.small : size.normal
+color cBullBg = #00875a
+color cBearBg = #d32f2f
+
+// ═════ WHAT ARE WE ON?
+string tz       = syminfo.timezone
+float  tfMin    = timeframe.in_seconds() / 60.0
+bool   isIntra  = timeframe.isintraday
+bool   isMcx    = syminfo.prefix == "MCX"
+bool   isEq     = syminfo.prefix == "NSE" or syminfo.prefix == "BSE"
+string tkr      = syminfo.ticker
+string dMatch   = str.match(tkr, "[0-9]{6}[CP]")
+bool   isOpt    = isEq and str.length(dMatch) == 7
+int    optPos   = isOpt ? str.pos(tkr, dMatch) : 0
+string optRoot  = isOpt ? str.upper(str.substring(tkr, 0, optPos)) : ""
+bool   optCall  = isOpt and str.endswith(dMatch, "C")
+float  optK     = isOpt ? str.tonumber(str.substring(tkr, optPos + 7)) : na
+string undName  = optRoot == "BSX" ? "SENSEX" : optRoot == "BKX" ? "BANKEX" : optRoot
+string undTk    = isOpt ? syminfo.prefix + ":" + undName : syminfo.tickerid
+string rsU      = isOpt ? (optRoot == "BSX" ? "SENSEX" : optRoot == "BKX" ? "BANKEX" : optRoot) : str.upper(syminfo.root)
+bool   isSensex = str.contains(rsU, "SENSEX")
+bool   isIndex  = rsU == "NIFTY" or rsU == "BANKNIFTY" or isSensex or rsU == "FINNIFTY" or rsU == "MIDCPNIFTY"
+bool   newDay   = timeframe.change("D")
+int    orBars   = math.max(1, math.round(orbMin / tfMin))
+int    bars30   = math.max(1, math.round(30 / tfMin))
+int    bars60   = math.max(2, math.round(60 / tfMin))
+
+// ═════ OI BOOK (read once, on the first bar)
+var bool  oiHave = false
+var float pcrIn  = na
+var float callW1 = na
+var float callW2 = na
+var float putW1  = na
+var float putW2  = na
+if barstate.isfirst
+    for ln in array.from(b1, b2, b3, b4, b5, b6, b7)
+        array<string> pr = str.split(ln, ":")
+        if pr.size() > 1 and str.upper(str.trim(pr.get(0))) == rsU
+            array<string> nn = str.split(pr.get(1), ",")
+            if nn.size() > 4
+                oiHave := true
+                pcrIn  := str.tonumber(str.trim(nn.get(0)))
+                callW1 := str.tonumber(str.trim(nn.get(1)))
+                callW2 := str.tonumber(str.trim(nn.get(2)))
+                putW1  := str.tonumber(str.trim(nn.get(3)))
+                putW2  := str.tonumber(str.trim(nn.get(4)))
+var bool oiFresh = str.trim(oiDate) == str.format_time(timenow, "yyyy-MM-dd", syminfo.timezone)
+bool  oiOn   = oiHave and oiFresh
+
+// ═════ ENGINE (runs on spot / futures data)
+f_engine() =>
+    bool  nd  = timeframe.change("D")
+    float a   = ta.atr(14)
+    bool  hv  = ta.cum(nz(volume)) > 0
+    float w   = hv ? nz(volume) : 1.0
+    var float spv = 0.0
+    var float sv  = 0.0
+    if nd
+        spv := 0.0
+        sv  := 0.0
+    spv += hlc3 * w
+    sv  += w
+    float vw  = sv > 0 ? spv / sv : hlc3
+    [dpp, dmm, ax] = ta.dmi(14, 14)
+    float hn  = ta.highest(high, 14)
+    float ln  = ta.lowest(low, 14)
+    float tsm = math.sum(ta.tr(true), 14)
+    float ch  = hn - ln > 0 ? 100 * math.log10(tsm / (hn - ln)) / math.log10(14) : 50.0
+    var float dh  = na
+    var float dl  = na
+    var float pdh = na
+    var float pdl = na
+    var float pdc = na
+    var float oh  = na
+    var float ol  = na
+    var float c30 = na
+    var int   db  = 0
+    if nd
+        pdh := dh
+        pdl := dl
+        pdc := close[1]
+        dh := high
+        dl := low
+        oh := high
+        ol := low
+        c30 := na
+        db := 0
+    else
+        db += 1
+        dh := math.max(dh, high)
+        dl := math.min(dl, low)
+        if db < orBars
+            oh := math.max(oh, high)
+            ol := math.min(ol, low)
+    if db == bars30 - 1
+        c30 := close
+    float mom = na(c30) or na(pdc) or pdc == 0 ? na : (c30 / pdc - 1) * 100
+    float ph  = ta.pivothigh(high, 3, 3)
+    float pl  = ta.pivotlow(low, 3, 3)
+    var float swH = na
+    var float swL = na
+    if not na(ph)
+        swH := ph
+    if not na(pl)
+        swL := pl
+    float aR = a / ta.sma(a, 50)
+    [close, open, high, low, a, vw, ax, ch, pdh, pdl, oh, ol, db, swH, swL, ta.lowest(low, 3), ta.highest(high, 3), close[1], close[2], high[1], low[1], mom, ta.ema(close, 9), ta.ema(close, 20), dh, dl, aR, ta.ema(close, 20 * bars60), ta.ema(close, 50 * bars60), pdc]
+
+[uC, uO, uH, uL, uAtr, uVw, uAdx, uChop, uPdh, uPdl, uOrH, uOrL, uDb, uSwH, uSwL, uLo3, uHi3, uC1, uC2, uPH, uPL, uMom, uE9, uE20, uDH, uDL, uAtrR, uH20, uH50, uPdc] = request.security(undTk, timeframe.period, f_engine(), ignore_invalid_symbol = true)
+float hC = uC
+float hE20 = uH20
+float hE50 = uH50
+bool  is247  = mkt247In == "On" or (mkt247In == "Auto" and (syminfo.type == "crypto" or syminfo.type == "forex"))
+bool undOk   = not na(uC) and not na(uAtr)
+bool htfBull = hC > hE50 and hE20 > hE50
+bool htfBear = hC < hE50 and hE20 < hE50
+bool choppy  = uChop > chopMax or uAdx < adxMin
+bool orLive  = uDb > orBars
+bool momUp   = not na(uMom) and uMom >= momMin
+bool momDn   = not na(uMom) and uMom <= -momMin
+
+// ═════ VWAP EVENTS (on the underlying)
+float vwPrev  = uVw[1]
+bool  sameDay = not newDay
+bool  vwCrossUp = sameDay and uC > uVw and uC1 <= vwPrev
+bool  vwCrossDn = sameDay and uC < uVw and uC1 >= vwPrev
+bool  vwHeld    = sameDay and not vwCrossUp and uL <= uVw + 0.1 * uAtr and uC > uVw and uC1 > vwPrev and uC > uO
+bool  vwReject  = sameDay and not vwCrossDn and uH >= uVw - 0.1 * uAtr and uC < uVw and uC1 < vwPrev and uC < uO
+var string vwLast = "—"
+if newDay
+    vwLast := "—"
+if vwCrossUp
+    vwLast := "crossed above " + str.format_time(time, "HH:mm", tz)
+if vwCrossDn
+    vwLast := "crossed below " + str.format_time(time, "HH:mm", tz)
+if vwHeld
+    vwLast := "held as support " + str.format_time(time, "HH:mm", tz) + " ✓"
+if vwReject
+    vwLast := "rejected as resistance " + str.format_time(time, "HH:mm", tz) + " ✗"
+
+// ═════ EXPIRY (indices) + STRIKE
+nextDow(int t, int dow) =>
+    int d = dayofweek(t, syminfo.timezone)
+    t + ((dow - d + 7) % 7) * 86400000
+lastDowOfMonth(int y, int m, int dow) =>
+    int ny = m == 12 ? y + 1 : y
+    int nm = m == 12 ? 1 : m + 1
+    int last = timestamp(syminfo.timezone, ny, nm, 1, 12, 0) - 86400000
+    int d = dayofweek(last, syminfo.timezone)
+    last - ((d - dow + 7) % 7) * 86400000
+int  todayT = timestamp(tz, year(time, tz), month(time, tz), dayofmonth(time, tz), 12, 0)
+int  expDow = isSensex ? dayofweek.thursday : dayofweek.tuesday
+bool weekly = rsU == "NIFTY" or isSensex
+int  expT = na
+if isIndex and weekly
+    expT := nextDow(todayT, expDow)
+else if isIndex
+    int lt = lastDowOfMonth(year(todayT, tz), month(todayT, tz), expDow)
+    expT := lt >= todayT ? lt : lastDowOfMonth(month(todayT, tz) == 12 ? year(todayT, tz) + 1 : year(todayT, tz), month(todayT, tz) == 12 ? 1 : month(todayT, tz) + 1, expDow)
+int   dte      = isIndex ? math.round((expT - todayT) / 86400000.0) : 99
+bool  isExpDay = isIndex and (weekly ? dayofweek(time, tz) == expDow : dayofweek(time, tz) == dayofweek.tuesday and month(time + 7 * 86400000, tz) != month(time, tz))
+var string expNice = "nearest expiry"
+if barstate.islast and isIndex
+    expNice := str.tostring(dayofmonth(expT, tz)) + "-" + array.from("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec").get(month(expT, tz) - 1)
+float step = rsU == "NIFTY" ? 50.0 : rsU == "BANKNIFTY" or isSensex ? 100.0 : str.startswith(rsU, "CRUDEOIL") ? 50.0 : str.startswith(rsU, "NATGAS") or str.startswith(rsU, "NATURALGAS") ? 5.0 : str.startswith(rsU, "GOLD") ? 500.0 : str.startswith(rsU, "SILVER") ? 1000.0 : math.pow(10, math.floor(math.log10(math.max(uC, 1))) - 2) * 5
+int   itmN = strikeMd == "ATM" ? 0 : strikeMd == "1 ITM" ? 1 : (dte <= 1 ? 1 : 0)
+float atmK = math.round(uC / step) * step
+float ceK  = atmK - itmN * step
+float peK  = atmK + itmN * step
+float dAssume = itmN > 0 ? 0.6 : 0.5
+float sO = math.sum(math.abs(close - close[1]), 20)
+float sU = math.sum(math.abs(uC - uC[1]), 20)
+float deltaEst = isOpt and sU > 0 ? math.max(0.05, math.min(1.0, sO / sU)) : dAssume
+
+// ═════ LIQUIDITY LEVELS + TRAPS
+bool isTodayBar = year(time, tz) == year(timenow, tz) and month(time, tz) == month(timenow, tz) and dayofmonth(time, tz) == dayofmonth(timenow, tz)
+bool wallsOn = oiOn and isTodayBar
+array<float> supLv = array.from(wallsOn ? putW1 : na, wallsOn ? putW2 : na, uPdl, orLive ? uOrL : na, uSwL)
+array<float> resLv = array.from(wallsOn ? callW1 : na, wallsOn ? callW2 : na, uPdh, orLive ? uOrH : na, uSwH)
+bearTrap(float L) =>
+    not na(L) and L > 0 and uLo3 < L - 0.05 * uAtr and uLo3 >= L - 1.5 * uAtr and uC > L and uC > uO and uC1 <= L
+bullTrap(float L) =>
+    not na(L) and L > 0 and uHi3 > L + 0.05 * uAtr and uHi3 <= L + 1.5 * uAtr and uC < L and uC < uO and uC1 >= L
+accUp(float L) =>
+    not na(L) and L > 0 and uC > L + 0.1 * uAtr and uC1 > L and uC2 <= L
+accDn(float L) =>
+    not na(L) and L > 0 and uC < L - 0.1 * uAtr and uC1 < L and uC2 >= L
+float accLvL = na
+float accLvS = na
+float bullTrapLv = na
+float bearTrapLv = na
+for i = 0 to 4
+    float ls = supLv.get(i)
+    float lr = resLv.get(i)
+    if na(accLvL) and accUp(lr)
+        accLvL := lr
+    if na(accLvS) and accDn(ls)
+        accLvS := ls
+    if na(bullTrapLv) and bullTrap(lr)
+        bullTrapLv := lr
+    if na(bearTrapLv) and bearTrap(ls)
+        bearTrapLv := ls
+var int    bullTrapBar = -1000
+var int    bearTrapBar = -1000
+var string trapTxt = "none today"
+var string trapShort = "none"
+if newDay
+    trapTxt := "none today"
+    trapShort := "none"
+if not na(bullTrapLv)
+    bullTrapBar := bar_index
+    trapTxt := "Bull trap at " + str.tostring(bullTrapLv, format.mintick) + " (" + str.format_time(time, "HH:mm", tz) + ") — don't buy CE"
+    trapShort := "CE✗ " + str.format_time(time, "HH:mm", tz)
+if not na(bearTrapLv)
+    bearTrapBar := bar_index
+    trapTxt := "Bear trap at " + str.tostring(bearTrapLv, format.mintick) + " (" + str.format_time(time, "HH:mm", tz) + ") — don't buy PE"
+    trapShort := "PE✗ " + str.format_time(time, "HH:mm", tz)
+bool freshBullTrap = bar_index - bullTrapBar <= 6
+bool freshBearTrap = bar_index - bearTrapBar <= 6
+nearAbove(array<float> a, float x) =>
+    float best = na
+    for v in a
+        if not na(v) and v > x and (na(best) or v < best)
+            best := v
+    best
+nearBelow(array<float> a, float x) =>
+    float best = na
+    for v in a
+        if not na(v) and v > 0 and v < x and (na(best) or v > best)
+            best := v
+    best
+float resNext = nearAbove(resLv, uC)
+float supNext = nearBelow(supLv, uC)
+
+// ═════ SIGNALS
+bool  pcrBear = oiOn and pcrIn < 0.7
+bool  pcrBull = oiOn and pcrIn > 1.3
+float wallUp = nearAbove(array.from(wallsOn ? callW1 : na, wallsOn ? callW2 : na), uC)
+float wallDn = nearBelow(array.from(wallsOn ? putW1 : na, wallsOn ? putW2 : na), uC)
+string winUse = isMcx ? winMcx : winNse
+bool  inSess = is247 or not na(time(timeframe.period, winUse))
+bool  inWin  = isIntra and undOk and barstate.isconfirmed and inSess
+bool  dayBlocked = skipExp and isExpDay
+bool  oiOkL = not useOiGate or not (pcrBear or freshBullTrap)
+bool  oiOkS = not useOiGate or not (pcrBull or freshBearTrap)
+riskOk(float r) =>
+    not na(r) and r <= 1.5 * uAtr
+// 1 · momentum pullback (after the first hour, dip to VWAP and close back with the move)
+var bool momDoneL = false
+var bool momDoneS = false
+if newDay
+    momDoneL := false
+    momDoneS := false
+float rMomL = math.max(uC - (uLo3 - 0.1 * uAtr), 0.4 * uAtr)
+float rMomS = math.max((uHi3 + 0.1 * uAtr) - uC, 0.4 * uAtr)
+bool  momL = useMom and momUp and not momDoneL and uDb >= bars60 and not htfBear and uLo3 <= uVw + 0.15 * uAtr and uC > uVw and uC > uO and uC > uPH and riskOk(rMomL)
+bool  momS = useMom and momDn and not momDoneS and uDb >= bars60 and not htfBull and uHi3 >= uVw - 0.15 * uAtr and uC < uVw and uC < uO and uC < uPL and riskOk(rMomS)
+// 2 · liquidity breakout
+float rBrkL = math.max(uC - math.min(accLvL - 0.3 * uAtr, uLo3 - 0.1 * uAtr), 0.4 * uAtr)
+float rBrkS = math.max(math.max(accLvS + 0.3 * uAtr, uHi3 + 0.1 * uAtr) - uC, 0.4 * uAtr)
+bool  brkL = useBrk and not na(accLvL) and (not choppy or momUp) and not htfBear and uC > uVw and riskOk(rBrkL)
+bool  brkS = useBrk and not na(accLvS) and (not choppy or momDn) and not htfBull and uC < uVw and riskOk(rBrkS)
+bool  wantL = inWin and oiOkL and (momL or brkL)
+bool  wantS = inWin and oiOkS and (momS or brkS) and not wantL
+float rL = momL ? rMomL : rBrkL
+float rS = momS ? rMomS : rBrkS
+bool  roomL = not useOiGate or na(wallUp) or wallUp - uC >= rr1 * rL
+bool  roomS = not useOiGate or na(wallDn) or uC - wallDn >= rr1 * rS
+bool  volOkB = nz(uAtrR, 1) >= volLoB
+bool  sigL = wantL and roomL and volOkB and not dayBlocked
+bool  sigS = wantS and roomS and volOkB and not dayBlocked
+
+// ═════ HELPERS
+fmt(float x) =>
+    str.tostring(x, format.mintick)
+f1(float x) =>
+    str.tostring(x, math.abs(x) >= 1000 ? "#,###" : "#.##")
+tag(float y, string t, color c) =>
+    label.new(bar_index + 2, y, t, style = label.style_label_left, color = c, textcolor = color.white, size = tagSz)
+kTxt(float k, bool call) =>
+    str.tostring(k, step < 1 ? "#.##" : "#") + (call ? " CE" : " PE")
+kUp(float x) =>
+    math.ceil(x / step) * step
+kDn(float x) =>
+    math.floor(x / step) * step
+int lotAuto = rsU == "NIFTY" ? 65 : isSensex ? 20 : rsU == "BANKNIFTY" ? 30 : str.startswith(rsU, "CRUDEOILM") ? 10 : str.startswith(rsU, "NATGASMINI") ? 250 : str.startswith(rsU, "GOLDM") ? 100 : str.startswith(rsU, "SILVERM") ? 5 : 1
+int lotSz   = lotOvr > 0 ? lotOvr : lotAuto
+lotsFor(float premRisk) =>
+    premRisk > 0 ? math.floor(riskRs / (premRisk * lotSz)) : 0
+sizeTxt(float premRisk) =>
+    int n = lotsFor(premRisk)
+    n < 1 ? "0 lots — 1 lot risks ₹" + str.tostring(premRisk * lotSz, "#,###") + " (> your ₹" + str.tostring(riskRs, "#,###") + ")" : str.tostring(n) + " lot" + (n > 1 ? "s" : "") + " × " + str.tostring(lotSz) + " · risk ≈ ₹" + str.tostring(n * lotSz * premRisk, "#,###")
+sizeShort(float premRisk) =>
+    int n = lotsFor(premRisk)
+    n < 1 ? "0 · 1L=₹" + str.tostring(premRisk * lotSz, "#,###") : str.tostring(n) + "L · ₹" + str.tostring(n * lotSz * premRisk, "#,###")
+int  modC  = hour(time_close, tz) * 60 + minute(time_close, tz)
+bool flatT = isIntra and not is247 and (isMcx ? modC >= flatMcx : isEq and modC >= flatNse)
+
+// ═════ SHARED DRAWINGS
+var label tgS = na
+var label tg1 = na
+var label tg2 = na
+var label tg3 = na
+var box   bxR = na
+var box   bxW = na
+var label lbE = na     // BUY label of the open trade
+var label tgE = na     // ENTRY tag
+var label lbRes = na   // result of the last closed trade (kept until the next entry)
+var line  lnE = na
+var line  lnS = na
+var line  ln1 = na
+var line  ln2 = na
+var line  ln3 = na
+// only the CURRENT trade is drawn: everything below is deleted when it closes
+clearDraw() =>
+    label.delete(lbE)
+    label.delete(tgE)
+    label.delete(tgS)
+    label.delete(tg1)
+    label.delete(tg2)
+    label.delete(tg3)
+    box.delete(bxR)
+    box.delete(bxW)
+    line.delete(lnE)
+    line.delete(lnS)
+    line.delete(ln1)
+    line.delete(ln2)
+    line.delete(ln3)
+lvLine(float y, color c, bool solid) =>
+    line.new(bar_index, y, bar_index + 2, y, color = c, style = solid ? line.style_solid : line.style_dashed, width = solid ? 2 : 1)
+
+// ═════ BOX STRATEGY 11:00-11:30 (index spot or its option chart)
+// Box = high/low of the box time. First candle that CLOSES beyond it (from 11:30 on) = entry at that close:
+// above = BUY CE, below = BUY PE. Target = box height from entry. SL = half the box height from entry (a touch of the level; SL first if both
+// in one candle). One trade a day. No entry from boxEnd. Flat at the usual time exit.
+// ONLY THE LAST BOX is drawn (box + entry / SL / target), on the last bar only, so it is light. It stays until the
+// next day's box starts, and disappears when the Box setting is switched off. The table keeps the last result.
+// On an option chart everything is converted to premium with the estimated delta (≈) and drawn only when the break is on this chart's side.
+bool  boxTm   = not na(time(timeframe.period, boxSess, tz))
+bool  boxEng  = showBox and isIndex and isIntra and undOk and tfMin <= 15
+int   hmB     = hour(time, tz) * 100 + minute(time, tz)
+bool  inBoxW  = boxEng and boxTm
+bool  bConf   = barstate.isconfirmed
+var float bHi = na
+var float bLo = na
+var int   bBar0 = na
+var int   bR = na          // last bar the box stays attached to
+var bool  bAct = false     // today's box exists
+var bool  bLock = false
+var int   bSide = 0
+var int   bSt = 0          // 0 waiting · 1 active · 2 target · 3 stop · 4 time exit
+var float bEn = na
+var float bTg = na
+var float bSl = na
+var float bPx = na
+var float bK = na
+var int   bEnBar = 0
+var float bRefU = na
+var float bRefP = na
+var float bRefD = na
+var bool  bShown = false
+var box   bxBox = na
+var line  bLnE = na
+var line  bLnS = na
+var line  bLnT = na
+var label bTgE = na
+var label bTgS = na
+var label bTgT = na
+var label bLbE = na
+var bool  astDrawn = false
+var int   bLast = 0        // result of the last finished box trade (kept across days): 2 target · 3 SL · 4 time exit
+bool boxGo = false
+bxPx(float L) =>
+    isOpt ? math.max(0.05, bRefP + bRefD * (L - bRefU) * (optCall ? 1 : -1)) : L
+bxTag(int x, float y, string t, color c) =>
+    label.new(x, y, t, style = label.style_label_left, color = c, textcolor = color.white, size = tagSz)
+
+if newDay
+    bAct := false
+
+if boxEng and bConf
+    // 1 · build the box while the box time runs, lock it on the first candle after
+    if inBoxW
+        if not bAct
+            bAct := true
+            bHi := uH
+            bLo := uL
+            bBar0 := bar_index
+            bLock := false
+            bSide := 0
+            bSt := 0
+            bShown := false
+            bEnBar := 0
+            bEn := na
+            bTg := na
+            bSl := na
+            bPx := na
+            bK := na
+        else
+            bHi := math.max(bHi, uH)
+            bLo := math.min(bLo, uL)
+        bR := bar_index
+    else if bAct and not bLock and hmB >= 1130
+        bLock := true
+    // 2 · entry on the first close beyond the box
+    if bAct and bLock and bSt == 0 and bSide == 0 and hmB >= 1130 and hmB < boxEnd and not flatT
+        int d = uC > bHi ? 1 : uC < bLo ? -1 : 0
+        if d != 0
+            float bh = bHi - bLo
+            bSide := d
+            bEn := uC
+            bTg := uC + d * bh * tgtMult
+            bSl := uC - d * bh * slFrac
+            bEnBar := bar_index
+            bK := d == 1 ? ceK : peK
+            bRefU := uC
+            bRefP := close
+            bRefD := deltaEst
+            bShown := not isOpt or d == (optCall ? 1 : -1)
+            bSt := 1
+            if bShown
+                boxGo := true
+                string whatA = isOpt ? kTxt(optK, optCall) : kTxt(bK, d == 1)
+                alert("ASTRA X BOX · " + rsU + " · BUY " + whatA + " · index " + f1(bEn) + " · SL " + f1(bSl) + " · target " + f1(bTg), alert.freq_once_per_bar_close)
+    // 3 · manage the open box trade (SL first)
+    else if bAct and bSt == 1 and bar_index > bEnBar
+        bool slH = bSide == 1 ? uL <= bSl : uH >= bSl
+        bool tgH = bSide == 1 ? uH >= bTg : uL <= bTg
+        if slH
+            bSt := 3
+            bLast := 3
+            bPx := bSide == 1 ? math.min(bSl, uO) : math.max(bSl, uO)
+            bR := bar_index
+        else if tgH
+            bSt := 2
+            bLast := 2
+            bPx := bTg
+            bR := bar_index
+        else if flatT
+            bSt := 4
+            bLast := 4
+            bPx := uC
+            bR := bar_index
+    if bAct and bSt <= 1 and not inBoxW
+        bR := bar_index
+
+// live = today's box before its target / SL / time / no-break cut-off (used only to keep the chart clean)
+bool boxLive = boxEng and bAct and bLock and (bSt == 0 ? hmB < boxEnd and not flatT : bSt == 1)
+bool boxHide = boxLive and boxClean and (not isOpt or (bSt == 1 and bShown))
+// the ASTRA trade drawings step aside while the box trade is live
+if boxHide and astDrawn
+    clearDraw()
+    label.delete(lbRes)
+    astDrawn := false
+
+// draw the LAST box once, on the last bar (old drawings are deleted first, so setting Off removes them)
+if barstate.islast
+    box.delete(bxBox)
+    line.delete(bLnE)
+    line.delete(bLnS)
+    line.delete(bLnT)
+    label.delete(bTgE)
+    label.delete(bTgS)
+    label.delete(bTgT)
+    label.delete(bLbE)
+    if boxEng and not na(bHi) and not na(bBar0) and (not isOpt or (bSt >= 1 and bShown))
+        int xr = bAct and bSt <= 1 ? bar_index : nz(bR, bar_index)
+        float yH = bxPx(bHi)
+        float yL = bxPx(bLo)
+        bxBox := box.new(math.max(bBar0, bar_index - 490), math.max(yH, yL), xr, math.min(yH, yL), border_color = boxCol, border_width = 1, bgcolor = color.new(boxCol, 88))
+        if bSt >= 1
+            float yE = bxPx(bEn)
+            float yS = bxPx(bSl)
+            float yT = bxPx(bTg)
+            string what = isOpt ? kTxt(optK, optCall) : kTxt(bK, bSide == 1)
+            int    sd   = isOpt ? 1 : bSide
+            float  bhp  = bHi - bLo
+            bLbE := label.new(math.max(bEnBar, bar_index - 490), yE, "BOX BUY " + what + (mobile ? "" : " @ " + fmt(yE)), style = sd == 1 ? label.style_label_up : label.style_label_down, color = bSide == 1 or isOpt ? cBullBg : cBearBg, textcolor = color.white, size = lblSz, tooltip = "BOX strategy · index entry " + f1(bEn) + " · SL " + f1(bSl) + " · target " + f1(bTg))
+            bLnE := line.new(math.max(bEnBar, bar_index - 490), yE, xr, yE, color = chart.fg_color, style = line.style_solid, width = 2)
+            bLnS := line.new(math.max(bEnBar, bar_index - 490), yS, xr, yS, color = cBearBg, style = line.style_dashed, width = 1)
+            bLnT := line.new(math.max(bEnBar, bar_index - 490), yT, xr, yT, color = cBullBg, style = line.style_dashed, width = 1)
+            string pS = (isOpt ? "≈" : "") + fmt(yS) + " (" + (isOpt ? "" : (bSide == 1 ? "−" : "+")) + f1(bhp * slFrac) + " pts)" + (bSt == 3 ? " ✕ HIT" : "")
+            string pT = (isOpt ? "≈" : "") + fmt(yT) + " (" + (isOpt ? "" : (bSide == 1 ? "+" : "−")) + f1(bhp * tgtMult) + " pts)" + (bSt == 2 ? " ✓ HIT" : "")
+            bTgE := bxTag(xr + 2, yE, "BOX ENTRY " + fmt(yE) + (bSt == 4 ? " · TIME EXIT" : ""), #37474f)
+            bTgS := bxTag(xr + 2, yS, "BOX SL " + pS, cBearBg)
+            bTgT := bxTag(xr + 2, yT, "BOX TGT " + pT, cBullBg)
+alertcondition(boxGo, "ASTRA X · BOX entry", "ASTRA X BOX entry on {{ticker}} at {{close}}")
+
+// ═════ BUYER TRADE (underlying points, after costs)
+var int    tDir = 0
+var float  tEn = na
+var float  tSL = na
+var float  tT1 = na
+var float  tT2 = na
+var float  tT3 = na
+var bool   h1 = false
+var bool   h2 = false
+var int    tBar = 0
+var int    dayN = 0
+var int    lossRow = 0
+var int    nTr = 0
+var int    nWin = 0
+var float  gW = 0.0
+var float  gL = 0.0
+var float  pEn = na
+var float  pSL = na
+var float  pT1 = na
+var float  pT2 = na
+var float  pT3 = na
+var float  tK = na
+var string tSet = ""
+var bool   shown = false
+var float  dayPnlRs = 0.0
+var float  tPremR = na
+var int    tLots = 0
+
+if newDay
+    dayN := 0
+    lossRow := 0
+    dayPnlRs := 0.0
+bool  doClose = false
+bool  hit3 = false
+float ex = na
+if tDir != 0 and (newDay or bar_index > tBar)
+    float stp = h2 ? tT1 : h1 ? tEn : tSL
+    if newDay and not is247
+        doClose := true
+        ex := uO
+    else if tDir == 1 ? uL <= stp : uH >= stp
+        doClose := true
+        ex := tDir == 1 ? math.min(stp, uO) : math.max(stp, uO)
+    else
+        if not h1 and (tDir == 1 ? uH >= tT1 : uL <= tT1)
+            h1 := true
+        if h1 and not h2 and (tDir == 1 ? uH >= tT2 : uL <= tT2)
+            h2 := true
+        if h2 and (tDir == 1 ? uH >= tT3 : uL <= tT3)
+            hit3 := true
+            doClose := true
+            ex := tT3
+        if not doClose and flatT
+            doClose := true
+            ex := uC
+if doClose
+    float part = (h1 ? (tT1 - tEn) * tDir / 3 : 0.0) + (h2 ? (tT2 - tEn) * tDir / 3 : 0.0) + (hit3 ? (tT3 - tEn) * tDir / 3 : 0.0)
+    int   left = 3 - (h1 ? 1 : 0) - (h2 ? 1 : 0) - (hit3 ? 1 : 0)
+    float pnl  = part + left / 3.0 * (ex - tEn) * tDir - tEn * costPct / 100
+    nTr += 1
+    if pnl > 0
+        nWin += 1
+        gW += pnl
+    else
+        gL -= pnl
+    lossRow := pnl < 0 ? lossRow + 1 : 0
+    float rPts = math.abs(tEn - tSL)
+    dayPnlRs += rPts > 0 ? (pnl / rPts) * tPremR * lotSz * math.max(tLots, 1) : 0.0
+    if shown
+        string res = hit3 ? "✓ T3" : h2 ? "✓ T2" : h1 ? "✓ T1" : "✕ SL"
+        clearDraw()
+        astDrawn := false
+        label.delete(lbRes)
+        if not boxHide
+            lbRes := label.new(bar_index, close, res + " " + (pnl >= 0 ? "+" : "") + f1(pnl) + (mobile ? "" : " pts"), yloc = yloc.abovebar, style = label.style_label_down, color = pnl >= 0 ? cBullBg : cBearBg, textcolor = color.white, size = mobile ? size.tiny : size.small)
+    tDir := 0
+    shown := false
+
+bool dayStop = dayN >= maxTrades or lossRow >= maxLossRow or dayPnlRs <= -dayLossRs
+bool goIn = (sigL or sigS) and tDir == 0 and not dayStop and not flatT
+if goIn
+    int   d = sigL ? 1 : -1
+    float r = d == 1 ? rL : rS
+    tSet := (d == 1 ? momL : momS) ? "momentum pullback" : "liquidity breakout"
+    if d == 1 and momL
+        momDoneL := true
+    if d == -1 and momS
+        momDoneS := true
+    tDir := d
+    tEn := uC
+    tSL := uC - d * r
+    tT1 := uC + d * rr1 * r
+    tT2 := uC + d * rr2 * r
+    tT3 := uC + d * rr3 * r
+    tK := d == 1 ? ceK : peK
+    h1 := false
+    h2 := false
+    tBar := bar_index
+    dayN += 1
+    tPremR := (isOpt ? deltaEst : dAssume) * r
+    tLots := lotsFor(tPremR)
+    shown := not isOpt or (d == (optCall ? 1 : -1))
+    if shown
+        float pr = deltaEst * r
+        if isOpt
+            pEn := close
+            pSL := math.max(close - pr, close * (1 - maxPremSL / 100))
+            pT1 := close + rr1 * pr
+            pT2 := close + rr2 * pr
+            pT3 := close + rr3 * pr
+        else
+            pEn := tEn
+            pSL := tSL
+            pT1 := tT1
+            pT2 := tT2
+            pT3 := tT3
+        int    sd = isOpt ? 1 : d
+        string what = isOpt ? "BUY " + kTxt(optK, optCall) + " @ " + fmt(close) : "BUY " + kTxt(tK, d == 1)
+        string lTxt = mobile ? what + " · " + str.tostring(math.max(tLots, 0)) + "L" : what + " · " + str.tostring(math.max(tLots, 0)) + " lot\n" + tSet
+        if not boxHide
+            clearDraw()
+            label.delete(lbRes)
+            lbE := label.new(bar_index, close, lTxt, yloc = sd == 1 ? yloc.belowbar : yloc.abovebar, style = sd == 1 ? label.style_label_up : label.style_label_down, color = d == 1 or isOpt ? cBullBg : cBearBg, textcolor = color.white, size = lblSz, tooltip = what + " · " + tSet + " · " + sizeTxt(tPremR))
+            bxR := box.new(bar_index, math.max(pEn, pSL), bar_index + 1, math.min(pEn, pSL), border_color = cBearBg, bgcolor = color.new(cBearBg, 82))
+            bxW := box.new(bar_index, math.max(pEn, pT3), bar_index + 1, math.min(pEn, pT3), border_color = cBullBg, bgcolor = color.new(cBullBg, 87))
+            lnE := lvLine(pEn, chart.fg_color, true)
+            lnS := lvLine(pSL, cBearBg, false)
+            ln1 := lvLine(pT1, cBullBg, false)
+            ln2 := lvLine(pT2, cBullBg, false)
+            ln3 := lvLine(pT3, cBullBg, false)
+            tgE := tag(pEn, "ENTRY " + fmt(pEn), #37474f)
+            tgS := tag(pSL, "SL " + fmt(pSL), cBearBg)
+            tg1 := tag(pT1, "T1 " + fmt(pT1), cBullBg)
+            tg2 := tag(pT2, "T2 " + fmt(pT2), cBullBg)
+            tg3 := tag(pT3, "T3 " + fmt(pT3), cBullBg)
+            astDrawn := true
+        alert("ASTRA X · " + rsU + " · " + what + " (" + tSet + ") · SL " + fmt(pSL) + " · T1 " + fmt(pT1) + " · T2 " + fmt(pT2) + " · T3 " + fmt(pT3), alert.freq_once_per_bar_close)
+
+if tDir != 0 and shown and astDrawn
+    float stNow = h2 ? pT1 : h1 ? pEn : pSL
+    box.set_right(bxR, bar_index + 1)
+    box.set_right(bxW, bar_index + 1)
+    label.set_xy(tgS, bar_index + 2, stNow)
+    label.set_text(tgS, (h2 ? "SL at T1 " : h1 ? "SL at cost " : "SL ") + fmt(stNow))
+    label.set_x(tgE, bar_index + 2)
+    label.set_x(tg1, bar_index + 2)
+    label.set_x(tg2, bar_index + 2)
+    label.set_x(tg3, bar_index + 2)
+    line.set_x2(lnE, bar_index + 2)
+    line.set_xy2(lnS, bar_index + 2, stNow)
+    line.set_y1(lnS, stNow)
+    line.set_x2(ln1, bar_index + 2)
+    line.set_x2(ln2, bar_index + 2)
+    line.set_x2(ln3, bar_index + 2)
+    if h1
+        label.set_text(tg1, "✓ T1 " + fmt(pT1) + (mobile ? "" : " — booked 1/3"))
+    if h2
+        label.set_text(tg2, "✓ T2 " + fmt(pT2) + (mobile ? "" : " — booked 1/3"))
+        line.set_style(ln2, line.style_solid)
+    if h1
+        line.set_style(ln1, line.style_solid)
+
+alertcondition(goIn and shown, "ASTRA X · BUY signal", "ASTRA X BUY on {{ticker}} at {{close}}")
+
+// ═════ CHART LINES + VWAP MARKERS (spot / futures chart only)
+bool lnOn = not isOpt and isIntra and not boxHide
+bool lnVw = not isOpt and isIntra
+plot(lnVw and showVw and not newDay ? uVw : na, "VWAP", colVw, wVw, plot.style_linebr, display = display.all - display.status_line)
+plot(lnOn and showE9 ? uE9 : na, "EMA 9", colE9, wE9, display = display.all - display.status_line)
+plot(lnOn and showE20 ? uE20 : na, "EMA 20", colE20, wE20, display = display.all - display.status_line)
+bool mkOn = lnOn and showVwSig and barstate.isconfirmed
+plotshape(mkOn and vwHeld, "VWAP held", shape.triangleup, location.belowbar, color.new(#00e676, 0), text = "VWAP ✓", textcolor = #00e676, size = size.tiny, display = display.all - display.status_line)
+plotshape(mkOn and vwReject, "VWAP rejected", shape.triangledown, location.abovebar, color.new(#ff6b6b, 0), text = "VWAP ✗", textcolor = #ff6b6b, size = size.tiny, display = display.all - display.status_line)
+plotshape(mkOn and vwCrossUp, "Crossed above VWAP", shape.circle, location.belowbar, color.new(#00e676, 30), text = "↑VWAP", textcolor = #00e676, size = size.tiny, display = display.all - display.status_line)
+plotshape(mkOn and vwCrossDn, "Crossed below VWAP", shape.circle, location.abovebar, color.new(#ff6b6b, 30), text = "↓VWAP", textcolor = #ff6b6b, size = size.tiny, display = display.all - display.status_line)
+plot(lnOn and showPD and not newDay ? uPdh : na, "Prev-day high", color.new(#ef5350, 20), 1, plot.style_linebr, display = display.all - display.status_line)
+plot(lnOn and showPD and not newDay ? uPdl : na, "Prev-day low", color.new(#26a69a, 20), 1, plot.style_linebr, display = display.all - display.status_line)
+plot(lnOn and showOR and orLive ? uOrH : na, "Opening range high", color.new(#2962ff, 0), 1, plot.style_linebr, display = display.all - display.status_line)
+plot(lnOn and showOR and orLive ? uOrL : na, "Opening range low", color.new(#2962ff, 0), 1, plot.style_linebr, display = display.all - display.status_line)
+alertcondition(vwHeld, "VWAP held", "VWAP held as support on {{ticker}}")
+alertcondition(vwReject, "VWAP rejected", "VWAP rejected as resistance on {{ticker}}")
+
+// ═════ PIVOT POINTS (previous-day H / L / C) — drawn once on the last bar
+var int dayBar0 = 0
+if newDay
+    dayBar0 := bar_index
+var array<line>  pvLn = array.new<line>()
+var array<label> pvLb = array.new<label>()
+if barstate.islast
+    while pvLn.size() > 0
+        line.delete(pvLn.pop())
+    while pvLb.size() > 0
+        label.delete(pvLb.pop())
+    if showPv and isIntra and undOk and not na(uPdh) and not na(uPdc) and not boxHide
+        float pvR  = uPdh - uPdl
+        float pvP  = (uPdh + uPdl + uPdc) / 3
+        float pvR1 = pvType == "Classic" ? 2 * pvP - uPdl : pvType == "Fibonacci" ? pvP + 0.382 * pvR : uPdc + pvR * 1.1 / 12
+        float pvR2 = pvType == "Classic" ? pvP + pvR : pvType == "Fibonacci" ? pvP + 0.618 * pvR : uPdc + pvR * 1.1 / 6
+        float pvR3 = pvType == "Classic" ? uPdh + 2 * (pvP - uPdl) : pvType == "Fibonacci" ? pvP + pvR : uPdc + pvR * 1.1 / 4
+        float pvS1 = pvType == "Classic" ? 2 * pvP - uPdh : pvType == "Fibonacci" ? pvP - 0.382 * pvR : uPdc - pvR * 1.1 / 12
+        float pvS2 = pvType == "Classic" ? pvP - pvR : pvType == "Fibonacci" ? pvP - 0.618 * pvR : uPdc - pvR * 1.1 / 6
+        float pvS3 = pvType == "Classic" ? uPdl - 2 * (uPdh - pvP) : pvType == "Fibonacci" ? pvP - pvR : uPdc - pvR * 1.1 / 4
+        array<float>  pvV = array.from(pvS3, pvS2, pvS1, pvP, pvR1, pvR2, pvR3)
+        array<string> pvT = array.from("S3", "S2", "S1", "P", "R1", "R2", "R3")
+        for i = 0 to 6
+            if math.abs(i - 3) <= pvN
+                float L = pvV.get(i)
+                float y = isOpt ? math.max(0.05, close + deltaEst * (L - uC) * (optCall ? 1 : -1)) : L
+                bool  up = i > 3
+                bool  dnS = i < 3
+                bool  resC = isOpt ? (optCall ? up : dnS) : up
+                color c = i == 3 ? #455a64 : resC ? cBearBg : cBullBg
+                pvLn.push(line.new(math.max(dayBar0, bar_index - 300), y, bar_index + 3, y, color = c, style = i == 3 ? line.style_solid : line.style_dashed, width = 1))
+                pvLb.push(label.new(bar_index + 3, y, pvT.get(i) + " " + (isOpt ? "≈" : "") + f1(y), style = label.style_label_left, color = c, textcolor = color.white, size = tagSz))
+
+// ═════ THE TABLE
+// Mobile: 2 narrow columns, short values (tap a cell for the full text).
+// Desktop: full sentences. Colours: white text on solid green / red / dark cells,
+// black text on amber — no grey or red text on black.
+string tSize = switch txtIn
+    "Tiny"   => size.tiny
+    "Small"  => size.small
+    "Large"  => size.large
+    "Huge"   => size.huge
+    => size.normal
+dashPos = switch dashPosIn
+    "Top Left"      => position.top_left
+    "Top Center"    => position.top_center
+    "Middle Right"  => position.middle_right
+    "Middle Left"   => position.middle_left
+    "Bottom Right"  => position.bottom_right
+    "Bottom Center" => position.bottom_center
+    "Bottom Left"   => position.bottom_left
+    => position.top_right
+bool compact = dashRows == "Compact"
+bool boxRow  = showBox and isIndex
+int  ro      = boxRow ? 1 : 0
+int  nRowsT  = (compact ? 6 : 11) + ro
+// one opaque background, white text; only the TRADE value is coloured (green CE / red PE / amber wait)
+var table dash = table.new(dashPos, 2, nRowsT, bgcolor = dashBg, border_color = dashBg, border_width = 0, frame_color = #3d444d, frame_width = 1)
+float wKey = dashW > 0 ? dashW * 0.3 : 0
+float wVal = dashW > 0 ? dashW * 0.7 : 0
+cellK(int r, string k, string tip) =>
+    table.cell(dash, 0, r, k, width = wKey, text_color = #c9d1d9, text_size = tSize, text_halign = text.align_left, bgcolor = dashBg, tooltip = tip)
+row(int r, string k, string v, color c, string tip) =>
+    cellK(r, k, tip)
+    table.cell(dash, 1, r, v, width = wVal, text_color = #ffffff, text_size = tSize, text_halign = mobile ? text.align_right : text.align_left, bgcolor = dashBg, tooltip = tip)
+rowHot(int r, string k, string v, color c, string tip) =>
+    color bg = c == cBull ? cBullBg : c == cBear ? cBearBg : c == cAmb ? cAmb : dashBg
+    cellK(r, k, tip)
+    table.cell(dash, 1, r, v, width = wVal, text_color = c == cAmb ? #000000 : #ffffff, text_size = tSize, text_halign = mobile ? text.align_right : text.align_left, bgcolor = bg, tooltip = tip)
+premTxt(float r) =>
+    float pr = dAssume * r
+    "premium ≈ SL −" + f1(pr) + " · T1 +" + f1(rr1 * pr) + " · T2 +" + f1(rr2 * pr) + " · T3 +" + f1(rr3 * pr) + " (Δ≈" + str.tostring(dAssume, "#.#") + ")"
+ck(string n, bool ok) =>
+    n + (ok ? " ✓" : " ✗")
+fl(string n, bool ok) =>
+    ok ? "" : " " + n
+
+if barstate.islast and not showDash
+    table.clear(dash, 0, 0, 1, nRowsT - 1)
+if barstate.islast and showDash
+    table.clear(dash, 0, 0, 1, nRowsT - 1)
+    bool trUp = not choppy and uC > uVw and not htfBear
+    bool trDn = not choppy and uC < uVw and not htfBull
+    int  bDir = tDir != 0 ? tDir : momUp or trUp ? 1 : momDn or trDn ? -1 : 0
+    string momT = momUp ? " · day bias UP" : momDn ? " · day bias DOWN" : " · no day bias"
+    string mkt = (not undOk ? "no data for " + undTk : choppy ? "CHOPPY" : trUp ? "TRENDING UP ▲" : trDn ? "TRENDING DOWN ▼" : "MIXED") + momT
+    string mMkt = (not undOk ? "NO DATA" : choppy ? "CHOPPY" : trUp ? "UP ▲" : trDn ? "DOWN ▼" : "MIXED") + (momUp ? " · bias↑" : momDn ? " · bias↓" : "")
+    color  mktC = trUp ? cBull : trDn ? cBear : cAmb
+    // live checks for the side we would trade
+    bool cTrend = not choppy or momUp or momDn
+    bool cBias  = bDir == 1 ? momUp or trUp : bDir == -1 ? momDn or trDn : false
+    bool cVwap  = bDir == 1 ? uC > uVw : bDir == -1 ? uC < uVw : false
+    bool cHtf   = bDir == 1 ? not htfBear : bDir == -1 ? not htfBull : false
+    bool cOI    = bDir == 1 ? not pcrBear and (na(wallUp) or wallUp - uC >= 0.5 * uAtr) : bDir == -1 ? not pcrBull and (na(wallDn) or uC - wallDn >= 0.5 * uAtr) : false
+    bool cTrap  = bDir == 1 ? not freshBullTrap : bDir == -1 ? not freshBearTrap : false
+    bool cTime  = inSess and not dayBlocked
+    string volTxt = "Vol " + str.tostring(nz(uAtrR, 1), "#.#") + "×"
+    int    nOk = (cTrend ? 1 : 0) + (cBias ? 1 : 0) + (cVwap ? 1 : 0) + (cHtf ? 1 : 0) + (volOkB ? 1 : 0) + (cOI ? 1 : 0) + (cTrap ? 1 : 0) + (cTime ? 1 : 0)
+    string chkT = str.tostring(nOk) + "/8 · " + ck("Trend", cTrend) + " · " + ck("Bias", cBias) + " · " + ck("VWAP", cVwap) + " · " + ck("60m", cHtf) + " · " + ck(volTxt, volOkB) + " · " + ck("OI", cOI) + " · " + ck("Trap", cTrap) + " · " + ck("Time", cTime)
+    string fails = fl("Trd", cTrend) + fl("Bias", cBias) + fl("VW", cVwap) + fl("60m", cHtf) + fl("Vol", volOkB) + fl("OI", cOI) + fl("Trap", cTrap) + fl("Time", cTime)
+    string mChk = str.tostring(nOk) + "/8" + (nOk == 8 ? " ✓" : 8 - nOk <= 3 ? " ✗" + fails : " · " + str.tostring(8 - nOk) + " ✗")
+    color  chkC = nOk == 8 ? cBull : nOk >= 6 ? cAmb : cBear
+    string trd = "WAIT"
+    string ent = "—"
+    string slT = "—"
+    string exT = "—"
+    string szT = "—"
+    string mTrd = "WAIT"
+    string mEnt = "—"
+    string mSl  = "—"
+    string mTgt = "—"
+    string mSz  = "—"
+    string opT = isOpt ? rsU + " " + kTxt(optK, optCall) + " · Δ≈" + str.tostring(deltaEst, "#.##") : rsU + " " + expNice + " · CE " + kTxt(ceK, true) + " | PE " + kTxt(peK, false)
+    color  tC = cAmb
+    if not isIntra
+        trd := "Use a 5-min chart"
+        mTrd := "USE 5-MIN"
+    else if tDir != 0 and shown
+        trd := "IN TRADE · BUY " + (isOpt ? kTxt(optK, optCall) : kTxt(tK, tDir == 1)) + " · " + tSet
+        mTrd := "IN " + (isOpt ? kTxt(optK, optCall) : kTxt(tK, tDir == 1))
+        tC := isOpt or tDir == 1 ? cBull : cBear
+        ent := "Entered " + fmt(pEn)
+        mEnt := "@ " + f1(pEn)
+        slT := fmt(h2 ? pT1 : h1 ? pEn : pSL) + (h2 ? " (trailed to T1)" : h1 ? " (moved to cost)" : "")
+        mSl := f1(h2 ? pT1 : h1 ? pEn : pSL) + (h2 ? " T1" : h1 ? " cost" : "")
+        exT := (h1 ? "✓ " : "") + "T1 " + fmt(pT1) + " · " + (h2 ? "✓ " : "") + "T2 " + fmt(pT2) + " · T3 " + fmt(pT3) + " · book 1/3 each"
+        mTgt := h2 ? "T3 " + f1(pT3) : h1 ? "T2 " + f1(pT2) : "T1 " + f1(pT1)
+        szT := sizeTxt(tPremR)
+        mSz := sizeShort(tPremR)
+        if not isOpt
+            opT := "BUY " + kTxt(tK, tDir == 1) + " · " + premTxt(math.abs(tEn - tSL))
+    else if dayBlocked
+        trd := "NO TRADE — index expiry day"
+        mTrd := "NO · expiry"
+        tC := cBear
+    else if dayStop
+        trd := dayPnlRs <= -dayLossRs ? "STOP — daily loss limit hit" : "DONE for today (trade / loss limit)"
+        mTrd := dayPnlRs <= -dayLossRs ? "STOP · loss" : "DONE today"
+        tC := cAmb
+    else if not inSess
+        trd := "WAIT — outside entry window"
+        mTrd := "WAIT · window"
+    else if not volOkB
+        trd := "NO BUYING — dead market / VIX crush, premiums will decay"
+        mTrd := "NO · dead mkt"
+        tC := cBear
+    else if momUp and not momDoneL and not htfBear and not (useOiGate and (pcrBear or freshBullTrap))
+        float slP = math.min(uVw, uLo3) - 0.25 * uAtr
+        float r0  = math.max(uVw - slP, 0.4 * uAtr)
+        trd := "GET READY · BUY " + (isOpt ? (optCall ? "this CE" : "a CE (open CE chart)") : kTxt(ceK, true)) + " · day bias UP"
+        mTrd := "READY " + (isOpt and not optCall ? "CE ↑" : kTxt(isOpt ? optK : ceK, true))
+        tC := cBull
+        ent := uDb < bars60 ? "After first hour: dip to VWAP " + f1(uVw) + " + green candle" : "On dip to VWAP " + f1(uVw) + " + green candle above prev high"
+        mEnt := "dip " + f1(uVw)
+        slT := "≈ " + f1(slP)
+        mSl := "≈ " + f1(slP)
+        exT := "≈ T1 " + f1(uVw + rr1 * r0) + " · T2 " + f1(uVw + rr2 * r0) + " · T3 " + f1(uVw + rr3 * r0)
+        mTgt := f1(uVw + rr1 * r0) + " · " + f1(uVw + rr2 * r0)
+        opT := "BUY " + kTxt(ceK, true) + " · " + premTxt(r0)
+        szT := sizeTxt(dAssume * r0)
+        mSz := sizeShort(dAssume * r0)
+    else if momDn and not momDoneS and not htfBull and not (useOiGate and (pcrBull or freshBearTrap))
+        float slP = math.max(uVw, uHi3) + 0.25 * uAtr
+        float r0  = math.max(slP - uVw, 0.4 * uAtr)
+        trd := "GET READY · BUY " + (isOpt ? (not optCall ? "this PE" : "a PE (open PE chart)") : kTxt(peK, false)) + " · day bias DOWN"
+        mTrd := "READY " + (isOpt and optCall ? "PE ↓" : kTxt(isOpt ? optK : peK, false))
+        tC := cBear
+        ent := uDb < bars60 ? "After first hour: rise to VWAP " + f1(uVw) + " + red candle" : "On rise to VWAP " + f1(uVw) + " + red candle below prev low"
+        mEnt := "rise " + f1(uVw)
+        slT := "≈ " + f1(slP)
+        mSl := "≈ " + f1(slP)
+        exT := "≈ T1 " + f1(uVw - rr1 * r0) + " · T2 " + f1(uVw - rr2 * r0) + " · T3 " + f1(uVw - rr3 * r0)
+        mTgt := f1(uVw - rr1 * r0) + " · " + f1(uVw - rr2 * r0)
+        opT := "BUY " + kTxt(peK, false) + " · " + premTxt(r0)
+        szT := sizeTxt(dAssume * r0)
+        mSz := sizeShort(dAssume * r0)
+    else if trUp and not na(resNext) and not (useOiGate and (pcrBear or freshBullTrap))
+        float r0 = 0.5 * uAtr
+        trd := "GET READY · BUY " + (isOpt ? (optCall ? "this CE" : "a CE (open CE chart)") : kTxt(ceK, true)) + " · breakout"
+        mTrd := "READY " + (isOpt and not optCall ? "CE ↑" : kTxt(isOpt ? optK : ceK, true))
+        tC := cBull
+        ent := "When price closes 2× above " + f1(resNext)
+        mEnt := "2 close >" + f1(resNext)
+        slT := "≈ " + f1(resNext - 0.3 * uAtr)
+        mSl := "≈ " + f1(resNext - 0.3 * uAtr)
+        exT := "≈ T1 " + f1(resNext + rr1 * r0) + " · T2 " + f1(resNext + rr2 * r0) + " · T3 " + f1(resNext + rr3 * r0)
+        mTgt := f1(resNext + rr1 * r0) + " · " + f1(resNext + rr2 * r0)
+        opT := "BUY " + kTxt(ceK, true) + " · " + premTxt(r0)
+        szT := sizeTxt(dAssume * r0)
+        mSz := sizeShort(dAssume * r0)
+    else if trDn and not na(supNext) and not (useOiGate and (pcrBull or freshBearTrap))
+        float r0 = 0.5 * uAtr
+        trd := "GET READY · BUY " + (isOpt ? (not optCall ? "this PE" : "a PE (open PE chart)") : kTxt(peK, false)) + " · breakdown"
+        mTrd := "READY " + (isOpt and optCall ? "PE ↓" : kTxt(isOpt ? optK : peK, false))
+        tC := cBear
+        ent := "When price closes 2× below " + f1(supNext)
+        mEnt := "2 close <" + f1(supNext)
+        slT := "≈ " + f1(supNext + 0.3 * uAtr)
+        mSl := "≈ " + f1(supNext + 0.3 * uAtr)
+        exT := "≈ T1 " + f1(supNext - rr1 * r0) + " · T2 " + f1(supNext - rr2 * r0) + " · T3 " + f1(supNext - rr3 * r0)
+        mTgt := f1(supNext - rr1 * r0) + " · " + f1(supNext - rr2 * r0)
+        opT := "BUY " + kTxt(peK, false) + " · " + premTxt(r0)
+        szT := sizeTxt(dAssume * r0)
+        mSz := sizeShort(dAssume * r0)
+    else if choppy
+        trd := "NO TRADE — choppy, no day bias"
+        mTrd := "NO · choppy"
+    else
+        trd := "WAIT — trend, OI or trap not lined up"
+        mTrd := "WAIT"
+    // time to the time-exit
+    int    flatAt = isMcx ? flatMcx : flatNse
+    int    nowMin = hour(timenow, tz) * 60 + minute(timenow, tz)
+    int    left   = flatAt - nowMin
+    string clkT = is247 ? "24h market · no time exit" : left > 0 ? str.tostring(math.floor(left / 60)) + "h " + str.tostring(left % 60) + "m to time exit" : "after time exit — no new trades"
+    string dayT = "Today: " + str.tostring(dayN) + "/" + str.tostring(maxTrades) + " trades · P&L ≈ ₹" + str.tostring(dayPnlRs, "#,###") + " / limit −₹" + str.tostring(dayLossRs, "#,###") + " · " + clkT
+    string mDay = str.tostring(dayN) + "/" + str.tostring(maxTrades) + " · ₹" + str.tostring(dayPnlRs, "#,###")
+    color  dayC = dayPnlRs < 0 ? cBear : dayPnlRs > 0 ? cBull : cWht
+    string oiT = (not oiOn ? (oiHave ? "OI book not dated today — PCR / wall filters off" : "add a " + rsU + " line in the OI book") : "PCR " + str.tostring(pcrIn, "#.##") + (pcrBear ? " bearish" : pcrBull ? " bullish" : " neutral") + " · Res " + f1(nz(wallUp, math.max(callW1, callW2))) + " · Sup " + f1(nz(wallDn, math.min(putW1, putW2)))) + " · Trap: " + trapTxt
+    string mOi = (not oiOn ? (oiHave ? "OI old · off" : "no OI line") : "PCR " + str.tostring(pcrIn, "#.##") + (pcrBear ? " ↓" : pcrBull ? " ↑" : "")) + (trapShort == "none" ? "" : " · " + trapShort)
+    color  oiC = pcrBear ? cBear : pcrBull ? cBull : cWht
+    string vwT = (uC > uVw ? "Above " : "Below ") + f1(uVw) + " · last: " + vwLast + " · EMA9 " + (uE9 > uE20 ? "above" : "below") + " EMA20"
+    color  vwC = uC > uVw ? cBull : cBear
+    string trT = nTr < 30 ? str.tostring(nTr) + " trades · PF " + (gL > 0 ? str.tostring(gW / gL, "#.##") : "—") + " · too few to trust" : str.tostring(nTr) + " trades · win " + str.tostring(math.round(100.0 * nWin / nTr)) + "% · PF " + str.tostring(gL > 0 ? gW / gL : 0, "#.##") + (gL > 0 and gW / gL >= 1.2 ? " ✓" : " ✗ not profitable here")
+    string mRec = str.tostring(nTr) + "T · PF " + (gL > 0 ? str.tostring(gW / gL, "#.##") : "—") + (nTr < 30 ? " ?" : gL > 0 and gW / gL >= 1.2 ? " ✓" : " ✗")
+    color  trC = nTr < 30 ? cAmb : gL > 0 and gW / gL >= 1.2 ? cBull : cBear
+    // BOX row (one line, stays after the box has left the chart)
+    string bxM = "—"
+    string bxD = ""
+    color  bxC = cWht
+    bool   bxHot = false
+    if boxRow
+        string pre = isOpt ? "≈" : ""
+        float  bhh = bHi - bLo
+        if not boxEng
+            bxM := tfMin > 15 ? "USE ≤15-MIN" : "—"
+            bxD := "Box strategy needs an intraday chart of 15 minutes or less"
+        else if not bAct
+            bxM := hmB < 1100 ? "starts 11:00" : "no box today"
+        else if bSide != 0 and not bShown
+            bxM := "other side · " + (bSide == 1 ? "CE" : "PE")
+            bxD := "Box broke " + (bSide == 1 ? "UP: open the CE chart" : "DOWN: open the PE chart")
+        else if bSt == 1
+            bxM := (mobile ? "BUY " + kTxt(isOpt ? optK : bK, bSide == 1) + " T" + pre + f1(bxPx(bTg)) + " SL" + pre + f1(bxPx(bSl)) : "BUY " + kTxt(isOpt ? optK : bK, bSide == 1) + " · entry " + pre + f1(bxPx(bEn)) + " · target " + pre + f1(bxPx(bTg)) + " (" + f1(bhh * tgtMult) + " pts) · SL " + pre + f1(bxPx(bSl)) + " (" + f1(bhh * slFrac) + " pts)")
+            bxC := isOpt or bSide == 1 ? cBull : cBear
+            bxHot := true
+        else if bSt >= 2 and bSt <= 4
+            float pp = bSide * (bPx - bEn)
+            bxM := (bSt == 2 ? "✓ TARGET " : bSt == 3 ? "✕ SL " : "TIME EXIT ") + (pp >= 0 ? "+" : "−") + f1(math.abs(pp)) + " pts"
+            bxC := pp >= 0 ? cBull : cBear
+            bxHot := true
+        else if bLock
+            bxM := hmB >= boxEnd or flatT ? "no break today" : "WAIT · H " + f1(bHi) + " L " + f1(bLo)
+            bxC := cAmb
+            bxHot := hmB < boxEnd and not flatT
+            bxD := "Box " + f1(bLo) + " – " + f1(bHi) + " (" + f1(bhh) + " pts) · BUY CE on a close above, BUY PE on a close below · target " + f1(bhh * tgtMult) + " pts · SL " + f1(bhh * slFrac) + " pts"
+        else if inBoxW or (not na(bHi))
+            bxM := "forming · H " + f1(bHi) + " L " + f1(bLo)
+        else
+            bxM := hmB < 1100 ? "starts 11:00" : "no box today"
+        // BOX cell colour = result of the last box trade: green target · red SL · orange = neither hit (waiting, live, time exit, no trade yet)
+        if not bAct or bSt == 0
+            bxM += bLast == 2 ? " · last ✓" : bLast == 3 ? " · last ✕" : bLast == 4 ? " · last TE" : ""
+        int   bxRes = bAct and bSt == 1 ? 0 : bLast
+        color bxBg  = bxRes == 2 ? cBullBg : bxRes == 3 ? cBearBg : #ff9800
+        color bxTx  = bxRes == 2 or bxRes == 3 ? #ffffff : #000000
+        cellK(6, "BOX", bxD)
+        table.cell(dash, 1, 6, bxM, width = wVal, text_color = bxTx, text_size = tSize, text_halign = mobile ? text.align_right : text.align_left, bgcolor = bxBg, tooltip = bxD)
+    if mobile
+        row(0, "ASTRA X", mMkt, mktC, mkt + " | " + opT)
+        rowHot(1, "TRADE", mTrd, tC, trd + " | " + opT)
+        row(2, "ENTRY", mEnt, cWht, ent)
+        row(3, "SL", mSl, cWht, slT)
+        row(4, "TGT", mTgt, cWht, exT)
+        row(5, "CHECK", mChk, chkC, chkT)
+        if not compact
+            row(6 + ro, "SIZE", mSz, cWht, szT)
+            row(7 + ro, "OI", mOi, oiC, oiT)
+            row(8 + ro, "VWAP", (uC > uVw ? "▲ " : "▼ ") + f1(uVw), vwC, vwT)
+            row(9 + ro, "DAY", mDay, dayC, dayT)
+            row(10 + ro, "TEST", mRec, trC, trT)
+    else
+        row(0, "MARKET", mkt, mktC, "")
+        rowHot(1, "TRADE", trd, tC, opT)
+        row(2, "ENTRY", ent, cWht, "")
+        row(3, "STOP LOSS", slT, cWht, "")
+        row(4, "EXIT", exT, cWht, "")
+        row(5, "CHECKS", chkT, chkC, "")
+        if not compact
+            row(6 + ro, "OPTION", opT, cWht, "")
+            row(7 + ro, "SIZE", szT, cWht, "")
+            row(8 + ro, "OI · TRAP", oiT, oiC, "")
+            row(9 + ro, "VWAP", vwT, vwC, "")
+            row(10 + ro, "TODAY · RECORD", dayT + " | " + trT, trC, "")
