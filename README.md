@@ -1,4 +1,7 @@
-# India Day Trader skill pack
+# India Day Trader: 11 Claude Skills for Nifty, Bank Nifty, Sensex and MCX Intraday Trading
+
+**[Website](https://busykya.github.io/india-day-trader-skill/)** · [Install](#install) · [FAQ](#faq)
+
 
 11 Claude skills for intraday trading in Indian markets: **Nifty, Bank Nifty,
 Sensex, NSE stock options and MCX crude oil / natural gas.** Scan for setups,
@@ -124,3 +127,21 @@ Offline: synthetic Nifty bars and chain, plus the real Sensex pivot of 9 Dec 202
 - **Taxes:** intraday F&O is business income in India. Not tax advice.
 
 MIT. See LICENSE.
+
+## FAQ
+
+**Does it trade automatically?**
+No. Paper trading is the default. With a connected broker, every order needs your yes and Claude's own approval step.
+
+**Which markets does it cover?**
+Nifty, Bank Nifty, Sensex, NSE stock options, and MCX crude oil and natural gas.
+
+**Which brokers does it work with?**
+Dhan through its official MCP server, IIFL through Quantplay, and paper trading. INDmoney is read-only, for data.
+
+**Is it free?**
+Yes, under the MIT licence. Claude, broker and data services may have their own costs.
+
+## Related projects
+
+- [SAFETRADE: read-only price action analysis for Indian markets](https://github.com/busykya/safetrade-intraday-intelligence)
